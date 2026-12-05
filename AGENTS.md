@@ -10,13 +10,14 @@
 - 所有数据只存在手机本地（localStorage，命名空间 `jstk.`）
 - 前端即后端：`www/vendor/api-core.js` 是"内嵌后端"，把 HTTP 请求按 `/api/...` 路由本地 dispatch 到 erp321
 
-## 二、当前最新状态（2026-09-27，v1.2）
+## 二、当前最新状态（2026-12-05，v1.3）
 
 已完成的用户需求（**不要回退**）：
 1. **UI 全面重做**：顶栏最小化单行（~40px）、底部 4 Tab 内联 SVG 图标（用户可自传图标替换）、商品图点开 lightbox 放大、低库存≤阈值标红（阈值在设置页可调）、首页规格卡显示码段+真实库存、多货号（600293/600293-1）分品展示带图+完整名称
 2. **入库冷启动自动恢复**：不做后台轮询。App 启动、回到前台或查询入库单时，直接探测 `purchasein.aspx`；失效则清除旧 `ASP.NET_SessionId`，用仍有效的主登录 Cookie 重建 www 会话，并把服务端新 Cookie 覆盖写回本机会话。解决 App 关闭一天后重新打开时只有入库报 HTTP 200 的问题。
 3. **入库页内联自动重登**：冷启动恢复失败且空 200/HTML 已被确认不是网络问题时，入库页就地弹短信验证码表单（`#p-reauth` / `showReauth` / `bindReauth`），登录后自动重新查询，不用去设置页
 4. **诊断面板**：设置页可查看/复制/一键转发登录诊断与请求流水（`reqLogPush`）
+5. **应用图标 + 启动屏（v1.3）**：橙色渐变（#F4511E→#FF7043）+ 白色包装箱图形。Android 全套 mipmap（自适应/圆形/传统，108dp 前景含安全区）与启动屏；iOS AppIcon(1024 不透明) 与 2732 启动图。源图在 `assets/icon/`，改图标就换源图后跑 `python _icon_build.py` + `_ios_assets.py`（脚本在项目根）
 
 ## 三、关键文件
 
@@ -46,10 +47,23 @@ $env:HTTP_PROXY=""; $env:HTTPS_PROXY=""; $env:http_proxy=""; $env:https_proxy=""
 npx cap sync android
 Set-Location android
 .\gradlew.bat assembleDebug --no-daemon
-Copy-Item android\app\build\outputs\apk\debug\app-debug.apk 聚水潭库存-v1.2-debug.apk -Force
+Copy-Item app\build\outputs\apk\debug\app-debug.apk ..\聚水潭库存-v1.3-debug.apk -Force
 ```
 
 **每次改动后的固定流程**：改 www 下文件 → `node 参考/selfcheck.cjs`（exit=0）→ 上面构建 → 交付 APK。
+
+## 四·二、iOS（IPA 自签）
+
+Windows 上**编不了 iOS**（需 Xcode/macOS）。当前方案：
+
+- `ios/` 工程已生成（Capacitor 6，bundle id `com.jst.stockapp`，部署目标 13.0，已锁竖屏，ATS 放开任意加载）
+- 图标：`ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png`（1024，**不能有 alpha**）
+- 启动图：`Splash.imageset/splash-2732x2732*.png`（不透明）
+- 云构建：`.github/workflows/ios-unsigned.yml` → GitHub Actions macos-14 编出 **未签名 IPA**（artifact `jst-stock-unsigned-ipa`）
+- 用户侧装机：Windows 上用 **Sideloadly** + Apple ID 自签（免费账号 7 天过期，最多 3 个 App）
+- 详细步骤见 `iOS自签说明.md`
+
+本地能做的只有 `npm run ios:sync`（把 www 同步进 ios 工程），**不能** `pod install` / `xcodebuild`。
 
 ## 五、绝不能踩的坑（已实测，勿重试）
 
