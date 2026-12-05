@@ -1,0 +1,36 @@
+✅ 语法通过  www/vendor/local-store.js  (3152 B)
+✅ 语法通过  www/vendor/api-core.js  (94759 B)
+✅ 语法通过  www/app.js  (67692 B)
+
+---- api-core.js 残留检查（已排除注释） ----
+✅ 已清除 @netlify/blobs
+✅ 已清除 exports.handler
+✅ 已清除 FALLBACK_COOKIE
+✅ 已清除 publishSharedSession
+✅ 已清除 getSharedSession
+✅ 已清除 process.env
+✅ 已清除 require(
+
+---- api-core.js 关键逻辑保留检查 ----
+✅ 保留 LOGIN_UA
+✅ 保留 vdEncrypt
+✅ 保留 genVd
+✅ 保留 REAL_JD
+✅ 保留 parseCookieIds
+✅ 保留 verifyErpCookie
+✅ 保留 mapLimit
+✅ 保留 settleByDeadline
+✅ 验证请求未携带 suffix
+
+---- app.js 换气口检查 ----
+✅ api() 已切到本地 dispatch
+✅ 已无 fetch( ) 网络调用残留
+✅ 已移除 x-device-token 请求头
+
+---- index.html 脚本加载顺序 ----
+✅ local-store → api-core → app 顺序正确
+
+---- DOM ID 交叉校验 ----
+✅ app.js 引用的 66 个 DOM ID 在 HTML 中全部存在
+
+===== 全部通过 =====

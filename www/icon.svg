@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FF9A5C"/>
+      <stop offset="1" stop-color="#F4511E"/>
+    </linearGradient>
+    <linearGradient id="box" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#FFE0CC"/>
+    </linearGradient>
+  </defs>
+  <!-- 渐变圆角底板 -->
+  <rect width="192" height="192" rx="44" fill="url(#bg)"/>
+  <!-- 左上高光 -->
+  <ellipse cx="52" cy="38" rx="118" ry="72" fill="#FFFFFF" opacity=".16" transform="rotate(-28 52 38)"/>
+  <!-- 底部内阴影 -->
+  <path d="M14 168 Q96 194 178 168 L178 192 L14 192 Z" fill="#7A1F05" opacity=".16"/>
+  <!-- 包裹图形：圆角箱体 + 盖子折线 + 中缝 -->
+  <path d="M54 70 L138 70 L138 124 L54 124 Z" fill="none" stroke="url(#box)" stroke-width="12" stroke-linejoin="round"/>
+  <path d="M54 70 L96 93 L138 70" fill="none" stroke="url(#box)" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M96 93 L96 124" fill="none" stroke="url(#box)" stroke-width="12" stroke-linecap="round"/>
+</svg>

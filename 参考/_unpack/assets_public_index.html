@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>聚水潭库存</title>
+<meta name="theme-color" content="#FF6B35">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="app">
+  <header class="app-header">
+    <div class="app-title">聚水潭 · 库存</div>
+    <div class="app-sub" id="app-sub">登录后即可查询</div>
+  </header>
+
+  <main id="main">
+
+    <!-- 同步 -->
+    <section class="page" id="page-sync">
+      <div class="search-bar">
+        <select id="mode" class="field mode-select">
+          <option value="name">按货号</option>
+          <option value="iid">按款式编码</option>
+          <option value="remark">按备注</option>
+          <option value="spuCode">按商品编码</option>
+          <option value="both" selected>四种同时</option>
+        </select>
+        <input id="kw" type="search" placeholder="货号/款式编码/备注/编码" enterkeyhint="search" autocomplete="off" spellcheck="false">
+      </div>
+      <div class="btn-row">
+        <button id="btn-search" class="btn-primary" style="flex:2;">查 询</button>
+        <button id="btn-paste" class="btn-primary" style="flex:1;font-size:13px;">📋 粘贴ID</button>
+      </div>
+      <div class="status" id="status"></div>
+      <div id="result"></div>
+      <div id="shop-panel" style="display:none;"></div>
+      <div id="sync-panel" style="display:none;"></div>
+    </section>
+
+    <!-- 入库 -->
+    <section class="page hidden" id="page-purchase">
+      <div class="purchase-toolbar">
+        <label class="field-label" style="margin:0 6px 0 0;">日期范围</label>
+        <select id="pdays" class="field" style="width:auto;flex:1;">
+          <option value="3">最近 3 天</option>
+          <option value="7" selected>最近 7 天</option>
+          <option value="15">最近 15 天</option>
+          <option value="30">30 天内</option>
+        </select>
+        <button id="btn-purchase-query" class="btn-mini">查询</button>
+      </div>
+      <div id="purchase-list"><div class="empty">点击「查询」加载入库单</div></div>
+    </section>
+
+    <!-- 记录 -->
+    <section class="page hidden" id="page-history">
+      <div class="section-title">同步/查询记录 <button class="btn-mini" id="btn-clear-history" style="float:right;">清空</button></div>
+      <div id="history-list"><div class="empty">暂无记录</div></div>
+    </section>
+
+    <!-- 设置 -->
+    <section class="page hidden" id="page-settings">
+      <div class="section-title">erp321 账号 <span class="tag">绑定在你手机上</span></div>
+      <div id="auth-box"></div>
+
+      <div class="section-title">账号参数</div>
+      <div class="add-shop-row"><input class="field" id="cfg-uid" placeholder="uid（绑定后自动）" inputmode="numeric"></div>
+      <div class="add-shop-row"><input class="field" id="cfg-coid" placeholder="coid（绑定后自动）" inputmode="numeric"></div>
+      <div class="add-shop-row">
+        <input class="field" id="cfg-owner" placeholder="owner_co_id（留空=coid）" inputmode="numeric">
+        <input class="field" id="cfg-auth" placeholder="authorize_co_id" inputmode="numeric">
+      </div>
+      <div class="add-shop-row">
+        <input class="field" id="cfg-pageSize" placeholder="每页条数(200)" inputmode="numeric">
+        <input class="field" id="cfg-poll" placeholder="入库轮询分钟(0关)" inputmode="numeric">
+        <button class="btn-mini" id="btn-save-cfg">保存参数</button>
+      </div>
+      <div class="panel-note">同步选项：ignore / noInventorySyncZero / filterType / 忽略单品设置 在下方高级项维护</div>
+
+      <div class="section-title">同步选项</div>
+      <div class="opt-row"><label><input type="checkbox" id="cfg-ignore"> ignore（忽略项）</label></div>
+      <div class="opt-row"><label><input type="checkbox" id="cfg-nozero"> noInventorySyncZero（零库存不同步）</label></div>
+      <div class="opt-row"><label><input type="checkbox" id="cfg-ignskusetting"> 忽略单品同步库存设置</label></div>
+      <div class="add-shop-row"><input class="field" id="cfg-filterType" placeholder="filterType(1)" inputmode="numeric"></div>
+
+      <div class="section-title">店铺</div>
+      <div class="add-shop-row">
+        <button class="btn-mini" id="btn-fetch-shops">从 erp321 拉取店铺</button>
+        <input class="field" id="cfg-new-id" placeholder="店铺ID" inputmode="numeric">
+        <input class="field" id="cfg-new-name" placeholder="名称">
+        <button class="btn-mini" id="btn-add-shop">添加</button>
+      </div>
+      <div id="cfg-shops"></div>
+
+      <div class="section-title">本机数据</div>
+      <div class="panel-note">账号与会话只存在本机，不会上传到任何服务器。卸载 App 即清除。</div>
+      <div class="add-shop-row">
+        <button class="btn-mini" id="btn-export-data">导出本机数据</button>
+        <button class="btn-mini" id="btn-wipe-data">清空全部本机数据</button>
+      </div>
+
+      <div class="section-title">登录诊断</div>
+      <div class="panel-note">登录失败时点这里：一眼看出缺什么、服务端原话是什么。点「一键转发」可直接发我。</div>
+      <div class="add-shop-row">
+        <button class="btn-mini" id="btn-diag-auth">刷新状态</button>
+        <button class="btn-mini" id="btn-diag-show">看登录诊断</button>
+        <button class="btn-mini" id="btn-diag-copy">复制诊断</button>
+        <button class="btn-mini" id="btn-diag-share">一键转发</button>
+      </div>
+      <div class="field" id="d-auth">点「刷新状态」查看</div>
+      <div class="field" id="d-log" style="max-height:40vh;overflow-y:auto;">点「看登录诊断」查看</div>
+      <div class="status" id="d-status"></div>
+
+      <div class="section-title">请求日志</div>
+      <div class="panel-note">查询失败时点这里：里面记着每一次真实发出的请求（含实际 URL、状态码、耗时、服务端回了什么）。<b>「一键转发」会把这段日志一起带上</b>，直接发我即可定位。</div>
+      <div class="add-shop-row">
+        <button class="btn-mini" id="btn-diag-reqlog">看请求日志</button>
+        <button class="btn-mini" id="btn-diag-reqclear">清空日志</button>
+      </div>
+
+      <div class="status" id="cfg-status"></div>
+
+      <div class="app-foot">聚水潭库存 · v1.0 · 本机直连 erp321 · 数据只存本机</div>
+    </section>
+
+  </main>
+
+  <nav class="tab-bar">
+    <button class="tab active" data-page="sync"><span class="tab-ico" id="ico-sync"></span>同步</button>
+    <button class="tab" data-page="purchase"><span class="tab-ico" id="ico-purchase"></span>入库</button>
+    <button class="tab" data-page="history"><span class="tab-ico" id="ico-history"></span>记录</button>
+    <button class="tab" data-page="settings"><span class="tab-ico" id="ico-settings"></span>设置</button>
+  </nav>
+</div>
+<script src="vendor/local-store.js"></script>
+<script src="vendor/api-core.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

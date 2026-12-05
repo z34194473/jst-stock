@@ -1,0 +1,24 @@
+# 依赖与本地产物
+node_modules/
+android/.gradle/
+android/build/
+android/app/build/
+ios/App/Pods/
+ios/App/build/
+ios/App/App/public/
+ios/App/App.xcworkspace/xcuserdata/
+ios/App/App.xcodeproj/xcuserdata/
+*.xcuserdatad/
+DerivedData/
+
+# 打包产物（体积大，不入库；要交付时单独发）
+*.apk
+*.ipa
+图标预览.png
+
+# 临时脚本
+_*.py
+_l*.html
+_*.js
+_b*.json
+_cookies.txt

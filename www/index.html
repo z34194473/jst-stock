@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>聚水潭库存</title>
+<meta name="theme-color" content="#F4511E">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="app">
+
+  <!-- ═══════════ 顶栏（最小化单行） ═══════════ -->
+  <header class="app-header">
+    <div class="header-glow"></div>
+    <div class="header-inner">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none">
+          <rect x="3" y="7.5" width="18" height="12" rx="2.4" stroke="#fff" stroke-width="1.9" stroke-linejoin="round"/>
+          <path d="M3 7.5 L12 13 L21 7.5" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M12 13 L12 19.5" stroke="#fff" stroke-width="1.9" stroke-linecap="round"/>
+        </svg>
+      </span>
+      <div class="app-title">聚水潭 · 库存</div>
+      <span class="app-sub" id="app-sub"></span>
+      <span class="header-badge" id="header-badge" hidden></span>
+    </div>
+  </header>
+
+  <main id="main">
+
+    <!-- ═══════════ 同步 ═══════════ -->
+    <section class="page" id="page-sync">
+      <div class="card search-card">
+        <div class="search-bar">
+          <select id="mode" class="field mode-select" aria-label="查询方式">
+            <option value="name">按货号</option>
+            <option value="iid">按款式编码</option>
+            <option value="remark">按备注</option>
+            <option value="spuCode">按商品编码</option>
+            <option value="both" selected>四种同时</option>
+          </select>
+          <div class="search-input-wrap">
+            <svg class="search-ico" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+              <line x1="20.5" y1="20.5" x2="16.2" y2="16.2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+            </svg>
+            <input id="kw" type="text" placeholder="货号 / 款式编码 / 备注 / 商品编码" enterkeyhint="search" autocomplete="off" spellcheck="false">
+            <button class="kw-clear" id="kw-clear" type="button" aria-label="清空" hidden>✕</button>
+          </div>
+        </div>
+        <div class="btn-row">
+          <button id="btn-search" class="btn-primary" style="flex:2;">查 询</button>
+          <button id="btn-paste" class="btn-ghost" style="flex:1;">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <rect x="5" y="4" width="14" height="17" rx="2" stroke="currentColor" stroke-width="1.8"/>
+              <path d="M9 4.5 V3.5 a1.5 1.5 0 0 1 1.5-1.5 h3 A1.5 1.5 0 0 1 15 3.5 v1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+              <path d="M9.5 11 h5 M9.5 14.5 h5 M9.5 8 h2.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+            </svg>
+            粘贴ID
+          </button>
+        </div>
+      </div>
+
+      <div class="status" id="status"></div>
+      <div id="result"></div>
+      <div id="shop-panel" style="display:none;"></div>
+      <div id="sync-panel" style="display:none;"></div>
+    </section>
+
+    <!-- ═══════════ 入库 ═══════════ -->
+    <section class="page hidden" id="page-purchase">
+      <div class="card toolbar-card">
+        <div class="purchase-toolbar">
+          <span class="toolbar-title">入库单</span>
+          <label class="field-label" style="margin:0 6px 0 4px;">日期范围</label>
+          <select id="pdays" class="field mode-select" style="flex:1;">
+            <option value="3">最近 3 天</option>
+            <option value="7" selected>最近 7 天</option>
+            <option value="15">最近 15 天</option>
+            <option value="30">30 天内</option>
+          </select>
+          <button id="btn-purchase-query" class="btn-mini">查询</button>
+        </div>
+      </div>
+      <div id="purchase-list"><div class="empty">点击「查询」加载入库单</div></div>
+      <div id="p-reauth" class="err-card hidden">
+        <div>入库会话已过期，输入验证码即可自动恢复（无需去设置）</div>
+        <input class="field" id="ra-phone" placeholder="手机号" inputmode="numeric" style="margin:8px 0 6px;">
+        <div class="add-shop-row"><input class="field" id="ra-code" placeholder="验证码" inputmode="numeric" style="flex:1;">
+          <button class="btn-mini" id="ra-send">获取验证码</button></div>
+        <button class="btn-primary" id="ra-login" style="margin-top:8px;">登录并重新查询</button>
+        <div class="status" id="ra-msg"></div>
+      </div>
+    </section>
+
+    <!-- ═══════════ 记录 ═══════════ -->
+    <section class="page hidden" id="page-history">
+      <div class="page-head">
+        <div class="page-title">同步记录</div>
+        <button class="btn-mini btn-soft" id="btn-clear-history">清空</button>
+      </div>
+      <div id="history-list"><div class="empty">暂无记录</div></div>
+    </section>
+
+    <!-- ═══════════ 设置 ═══════════ -->
+    <section class="page hidden" id="page-settings">
+
+      <div class="card set-group">
+        <div class="section-title">erp321 账号 <span class="tag">绑定在你手机上</span></div>
+        <div id="auth-box"></div>
+      </div>
+
+      <div class="card set-group">
+        <div class="section-title">账号参数</div>
+        <div class="field-stack">
+          <input class="field" id="cfg-uid" placeholder="uid（绑定后自动）" inputmode="numeric">
+          <input class="field" id="cfg-coid" placeholder="coid（绑定后自动）" inputmode="numeric">
+          <div class="add-shop-row">
+            <input class="field" id="cfg-owner" placeholder="owner_co_id（留空=coid）" inputmode="numeric">
+            <input class="field" id="cfg-auth" placeholder="authorize_co_id" inputmode="numeric">
+          </div>
+          <div class="add-shop-row">
+            <input class="field" id="cfg-pageSize" placeholder="每页条数(200)" inputmode="numeric" style="flex:1.4;">
+            <button class="btn-mini" id="btn-save-cfg">保存参数</button>
+          </div>
+          <div class="add-shop-row">
+            <input class="field" id="cfg-lowthr" placeholder="低库存预警阈值(5)" inputmode="numeric" style="flex:1;">
+            <span class="panel-note" style="flex:1.2;padding:0;">库存 ≤ 该值预警标红</span>
+          </div>
+        </div>
+        <div class="panel-note">同步选项：ignore / noInventorySyncZero / filterType / 忽略单品设置 在下方高级项维护</div>
+      </div>
+
+      <div class="card set-group">
+        <div class="section-title">同步选项</div>
+        <div class="opt-row"><label class="opt-label"><input type="checkbox" id="cfg-ignore"><span>ignore（忽略项）</span></label></div>
+        <div class="opt-row"><label class="opt-label"><input type="checkbox" id="cfg-nozero"><span>noInventorySyncZero（零库存不同步）</span></label></div>
+        <div class="opt-row"><label class="opt-label"><input type="checkbox" id="cfg-ignskusetting"><span>忽略单品同步库存设置</span></label></div>
+        <div class="add-shop-row"><input class="field" id="cfg-filterType" placeholder="filterType(1)" inputmode="numeric"></div>
+      </div>
+
+      <div class="card set-group">
+        <div class="section-title">店铺</div>
+        <div class="add-shop-row">
+          <button class="btn-mini" id="btn-fetch-shops">从 erp321 拉取店铺</button>
+          <input class="field" id="cfg-new-id" placeholder="店铺ID" inputmode="numeric">
+          <input class="field" id="cfg-new-name" placeholder="名称">
+          <button class="btn-mini" id="btn-add-shop">添加</button>
+        </div>
+        <div id="cfg-shops"></div>
+      </div>
+
+      <div class="card set-group">
+        <div class="section-title">本机数据</div>
+        <div class="panel-note">账号与会话只存在本机，不会上传到任何服务器。卸载 App 即清除。</div>
+        <div class="add-shop-row">
+          <button class="btn-mini btn-soft" id="btn-export-data">导出本机数据</button>
+          <button class="btn-mini btn-danger-soft" id="btn-wipe-data">清空全部本机数据</button>
+        </div>
+      </div>
+
+      <div class="card set-group">
+        <div class="section-title">登录诊断</div>
+        <div class="panel-note">登录失败时点这里：一眼看出缺什么、服务端原话是什么。点「一键转发」可直接发我。</div>
+        <div class="add-shop-row">
+          <button class="btn-mini btn-soft" id="btn-diag-auth">刷新状态</button>
+          <button class="btn-mini btn-soft" id="btn-diag-show">看登录诊断</button>
+          <button class="btn-mini btn-soft" id="btn-diag-copy">复制诊断</button>
+          <button class="btn-mini btn-soft" id="btn-diag-share">一键转发</button>
+        </div>
+        <div class="diag-box" id="d-auth">点「刷新状态」查看</div>
+        <div class="diag-box diag-log" id="d-log">点「看登录诊断」查看</div>
+        <div class="status" id="d-status"></div>
+      </div>
+
+      <div class="card set-group">
+        <div class="section-title">请求日志</div>
+        <div class="panel-note">查询失败时点这里：里面记着每一次真实发出的请求（含实际 URL、状态码、耗时、服务端回了什么）。<b>「一键转发」会把这段日志一起带上</b>，直接发我即可定位。</div>
+        <div class="add-shop-row">
+          <button class="btn-mini btn-soft" id="btn-diag-reqlog">看请求日志</button>
+          <button class="btn-mini btn-soft" id="btn-diag-reqclear">清空日志</button>
+        </div>
+      </div>
+
+      <div class="status" id="cfg-status"></div>
+
+      <div class="app-foot">聚水潭库存 · v1.3 · 本机直连 erp321 · 数据只存本机</div>
+    </section>
+
+  </main>
+
+  <!-- ═══════════ 底部 Tab（内联 SVG 图标，换图直接替换 svg 内容） ═══════════ -->
+  <nav class="tab-bar">
+    <button class="tab active" data-page="sync">
+      <span class="tab-ico" id="ico-sync">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="11" cy="11" r="7"/>
+          <line x1="21" y1="21" x2="16.4" y2="16.4"/>
+          <path d="M11 8.2 V11 l2 1.5"/>
+        </svg>
+      </span>
+      <span class="tab-label">同步</span>
+    </button>
+    <button class="tab" data-page="purchase">
+      <span class="tab-ico" id="ico-purchase">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 10 h16 v9 a1 1 0 0 1-1 1 H5 a1 1 0 0 1-1-1 z"/>
+          <path d="M12 3 v7.5"/>
+          <polyline points="8.4 7 12 10.8 15.6 7"/>
+        </svg>
+      </span>
+      <span class="tab-label">入库</span>
+    </button>
+    <button class="tab" data-page="history">
+      <span class="tab-ico" id="ico-history">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="8.4"/>
+          <polyline points="12 7.4 12 12 15.2 13.8"/>
+          <path d="M4.6 4.6 L7 7 M19.4 4.6 L17 7"/>
+        </svg>
+      </span>
+      <span class="tab-label">记录</span>
+    </button>
+    <button class="tab" data-page="settings">
+      <span class="tab-ico" id="ico-settings">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3.1"/>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+        </svg>
+      </span>
+      <span class="tab-label">设置</span>
+    </button>
+    <span class="tab-indicator" id="tab-indicator" aria-hidden="true"></span>
+  </nav>
+</div>
+<script src="vendor/local-store.js"></script>
+<script src="vendor/api-core.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

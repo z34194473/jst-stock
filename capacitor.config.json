@@ -1,0 +1,22 @@
+{
+  "appId": "com.jst.stockapp",
+  "appName": "聚水潭库存",
+  "webDir": "www",
+  "bundledWebRuntime": false,
+  "android": {
+    "allowMixedContent": true,
+    "webContentsDebuggingEnabled": true
+  },
+  "server": {
+    "androidScheme": "https",
+    "allowNavigation": [
+      "*.erp321.com",
+      "gias.jd.com"
+    ]
+  },
+  "plugins": {
+    "CapacitorHttp": {
+      "enabled": true
+    }
+  }
+}

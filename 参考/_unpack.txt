@@ -1,0 +1,199 @@
+FOUND assets/public/vendor/api-core.js  98085 B
+FOUND assets/public/app.js  62915 B
+FOUND assets/public/app.css  20017 B
+FOUND assets/public/index.html  7259 B
+FOUND assets/capacitor.config.json  366 B
+
+---- 第五轮修复核验 ----
+OK   只有 1 个 httpReq（精确匹配，排除 httpReqOnce）  -> 1
+OK   只有 1 个 ssoLoad  -> 1
+OK   只有 1 个 ssoSave  -> 1
+OK   只有 1 个 ssoClear 定义  -> 1
+OK   只有 1 个 fetchDeviceFingerprint
+OK   ★ 登录成功后有 ssoClear
+OK   ★ ssoToken 非粘滞写法
+OK   ★ netFetch 传输层
+OK   ★ 补打重试（sku）
+OK   ★ 死代码 p.ok 已删
+OK   保留 coid 顶替 uid
+OK   保留 SMS_ONLY
+OK   保留根级 cookie 优先
+OK   app.js 无 auth-tabs
+OK   app.js 短信表单在
+OK   app.css 无 .auth-tab 规则
+
+---- 第六轮修复核验（搜索失败必须说出来）----
+OK   ★ settleByDeadline 带出 isAuth 标志
+OK   ★ 搜索失败写 step=search 诊断
+OK   ★ 部分失败写 search-partial
+OK   ★ 全路失败三分支（鉴权/网络/其它）
+OK   ★ 鉴权失败才回 AUTH_REQUIRED
+OK   ★ 记录 authErrs 计数
+OK   ★ 登录页 HTML 判为失效
+OK   ★ 前端不再引导去绑定（仅看代码，不含注释）
+OK   ★ 前端引导去设置重新登录
+
+---- 第七轮修复核验（Failed to fetch = 传输层，不是鉴权）----
+OK   ★ httpReq 标记 isNetError
+OK   ★ httpReq 区分超时
+OK   ★ httpReq 保留原始报错
+OK   ★ jstPost 透传 isNetError
+OK   ★ jstPost 透传 isAuthError
+OK   ★ jstPost 透传 isTimeout
+OK   ★ settleByDeadline 带出 isNet 标志
+OK   ★ 搜索统计 netErrs
+OK   ★ 搜索判定 allNet
+OK   ★ 网络失败回 NETWORK_ERROR
+OK   ★ 网络失败文案不误导重登
+OK   ★ 诊断记录实际请求 URL
+OK   ★ 诊断记录当前 coid
+OK   ★ coid 缺失时从会话回填
+OK   ★ 回填后持久化 setConfig
+OK   ★ owner/authorize 保证非空
+OK   ★ /api/search 网络失败回 502
+OK   ★ /api/search 鉴权失败回 401
+OK   ★ 前端区分 NETWORK_ERROR 分支
+OK   ★ 前端明说重登没用
+OK   ★ 前端提供重试入口
+
+---- 第八轮修复核验（请求流水日志）----
+OK   ★ 有 reqLogPush
+OK   ★ 有 reqLogList
+OK   ★ 日志上限常量
+OK   ★ transport 失败写日志
+OK   ★ 成功请求写 done 日志
+OK   ★ URL 脱敏折叠长参数
+OK   ★ 搜索开始就记录
+OK   ★ requireSession 失败记录
+OK   ★ 参数记录（含 coid/URL）
+OK   ★ 超时记录（原盲区）
+OK   ★ 搜索失败结论记录
+OK   ★ 搜索成功收尾记录
+OK   ★ dispatch 捕获异常并记录
+OK   ★ 门禁拦截也留痕
+OK   ★ /api/diag/reqlog 路由
+OK   ★ /api/diag/reqlog/clear 路由
+OK   ★ 内核暴露 diagNote
+OK   ★ 前端 catch 上报异常
+OK   ★ 前端有「看请求日志」按钮
+OK   ★ 上报文本包含请求流水
+OK   ★ 上报文本也拉取 reqlog
+OK   ★ 日志只记 Set-Cookie 键名
+
+---- 第九轮修复核验（未登录 = cookie 缺 p_50/u_json）----
+OK   ★★ 有 cookie 池 jarLoad
+OK   ★★ 有 jarAbsorb 吸收
+OK   ★★ 有 jarMergeInto 合并
+OK   ★★ 有 jarClear
+OK   ★★ 吸收白名单含 p_50 与 u_json
+OK   ★ httpReq 调用了 jarAbsorb
+OK   ★ requireSession 合并 cookie 池
+OK   ★ 登录成功后清 cookie 池
+OK   ★ 诊断报 authReady
+OK   ★ 诊断报 hasP50
+OK   ★ 诊断报 hasUJson
+OK   ★ 诊断报 mergedKeys
+OK   ★ search-params 记 cookieKeys
+OK   ★ 有 httpReqOnce 拆分
+OK   ★ 传输层重试循环
+OK   ★ 重试带退避
+OK   ★ 只有 1 个 httpReqOnce  -> 1
+OK   ★ 前端展示鉴权项齐全
+OK   ★ 前端展示缺项告警
+
+---- 第十轮修复核验（循环依赖根治：被拒响应永远不会补发 cookie）----
+OK   ★★ 根级 cookie 全键接收
+OK   ★★ 已废除硬编码 10 键白名单
+OK   ★★ 会话 cookie 改为全键并集
+OK   ★ 旧白名单循环已删（keys.forEach 仅存在于 computeShopIds）  -> kf@58299 shopIds@58083
+OK   ★★ 清池提前到验证请求之前  -> verifyReq@38086
+OK   ★ 失败路径也清池（防污染重试）
+OK   ★★ 有 bootstrap 请求（GetShops 入口）
+OK   ★★ bootstrap 防挂起竞速
+OK   ★ bootstrap 写诊断
+OK   ★ 四路搜索错峰出发
+OK   ★ 前端渲染根级cookie键
+OK   ★ 前端渲染验证Set-Cookie键
+OK   ★ 前端渲染新吸收进cookie池
+
+---- 第十一轮修复核验（CORS 现实：bootstrap 换域名）----
+OK   ★ bootstrap 已放弃 www.erp321.com
+OK   ★★ bootstrap 打可达的 apiweb GetShops
+OK   ★★ bootstrap 有 api.erp321.com 兜底
+OK   ★ bootstrap 有 bootTargets 循环
+OK   ★ bootstrap 仍是单次尝试（httpReqOnce）
+OK   ★ bootstrap 失败不阻断登录
+
+---- 第十二轮修复核验（真正根因：api.erp321.com 家族带 token 才算登录）----
+OK   ★★ /api/shops 走 requireSession  -> 3
+OK   ★★ 三条路由不再裸调 resolveSession  -> 0
+OK   ★ api-core 内不再直连 resolveSession(device)  -> 0
+OK   ★ SKU 请求体含 page.currentPage
+OK   ★ SKU 请求体含 pageAction
+OK   ★ verifyErpCookie 同步用新形状
+OK   ★★ done 日志记 reqCookieKeys
+OK   ★★ done 日志记 reqCookieLen
+OK   ★★ done 日志记 hasTokHeader
+OK   ★ 前端渲染 reqCookieKeys 诊断
+
+---- 第十三轮修复核验（真正根因：WebView 的 CORS 把请求掐死）----
+OK   ★★ CapacitorHttp 已启用（走原生栈绕过 CORS）
+OK   ★★ 保留 androidScheme=https
+OK   ★ allowNavigation 保留 erp321
+OK   ★★ 已移除 redirect: manual（原生栈不支持）  -> -1
+OK   ★★ 已移除 redirect: "manual"
+OK   ★★ 有 fetchMode 诊断函数
+OK   ★★ 有 transport-mode 流水
+OK   ★★ 诊断接口回 fetchMode
+OK   ★ 诊断接口回 origin
+OK   ★ 前端渲染网络栈
+
+---- 第十四轮修复核验（入库接口：ASP.NET 回调契约）----
+OK   ★★ purchaseForm 带 __CALLBACKPARAM
+OK   ★★ __CALLBACKPARAM 走 LoadDataToJSON
+OK   ★★ purchaseForm 带 owner_co_id
+OK   ★★ purchaseForm 带 authorize_co_id
+OK   ★ purchaseForm 带 __VIEWSTATE
+OK   ★ purchaseForm 带 __VIEWSTATEGENERATOR
+OK   ★ purchaseForm 带 _jt_page_count_enabled
+OK   ★ purchaseForm 带 __CALLBACKID
+OK   ★★ filters 是 [{k,v,c}] 数组形状
+OK   ★ 老字段 _jt_search_json 已清除
+OK   ★ 老字段 io_date_begin 已清除
+OK   ★★ parseAspxResp 返回 { raw, datas }
+OK   ★★ parseAspxResp 剥 0| 数字前缀
+OK   ★★ parseAspxResp 解内层 JSON 字符串
+OK   ★★ 列表映射 ioId
+OK   ★ 列表映射 supplier/ioDate/status
+OK   ★★ 明细映射 skuName
+OK   ★ 明细映射 inQty/existingQty
+OK   ★★ 图片 URL 清洗函数
+OK   ★★ 入库日界按北京时间 +8h
+OK   ★ 入库请求带 Referer（否则被拦）
+
+---- 第十五轮修复核验（业务接口回 HTML = 登录态失效，不再吐技术黑话）----
+OK   ★★ 业务接口回 HTML 一律判登录态失效
+OK   ★★ 响应头全量透传（forEach）
+OK   ★ 响应头键名统一小写
+OK   ★ 内核暴露 __test 供单测验证报文形状
+
+---- 第十六轮核验（UI 升级：灯箱 v2 + 全套动效 + 明细缓存）----
+OK   ★★ 有灯箱 v2 模块（LB）
+OK   ★★ 灯箱支持双击缩放（zoomAt）
+OK   ★★ 灯箱支持双指捏合（pinch）
+OK   ★★ 灯箱支持下滑关闭（跟手位移 + 速度判定 close）
+OK   ★★ 小图占位 → 大图无缝淡入
+OK   ★★ 首次打开有操作提示（双指/双击/下滑）
+OK   ★ 灯箱调用带小图占位参数（搜索+入库两处）  -> 2
+OK   ★★ 全局图片 onload 淡入委托（捕获）
+OK   ★ 缩略图懒加载
+OK   ★★ 补 #ico-sync 图标 mask
+OK   ★★ 补 #ico-purchase 图标 mask
+OK   ★ 灯箱样式就位
+OK   ★ Tab 图标切换弹跳（tab-pop）
+OK   ★ 明细展开动画（detail-anim 只点谁谁动）
+OK   ★ 按压缩放反馈
+OK   ★★ 入库明细缓存（再展开不闪「加载明细…」）
+OK   ★ 缓存命中直接渲染明细（无 loading 闪烁）
+OK   ★ 切 Tab 回顶部
+OK   ★ 设置页版本页脚

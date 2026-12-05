@@ -1,0 +1,234 @@
+
+===== 场景 1：cid 在 data.cid =====
+✅ 发码成功  → {"ok":true,"msg":"验证码已发送","cid":"CID-AAA"}
+✅ cid 从 data.cid 取到  → CID-AAA
+✅ 验证请求已发出
+✅ 验证请求带上了正确的 cid  → CID-AAA
+✅ ★ 验证请求未携带 suffix
+✅ 登录成功  → {"ok":true,"account":"13800138000","uid":"10541341","coid":"10541341","shared":false,"local":true}
+
+===== 场景 2：cid 在 data.cId =====
+✅ cid 从 data.cId 取到  → CID-BBB
+
+===== 场景 3：cid 在 data.id =====
+✅ cid 从 data.id 取到  → CID-CCC
+
+===== 场景 4：cid 只在 Set-Cookie（拿不到，应显式报错而非静默存空） =====
+✅ 拿不到 cid 时发码判定为失败（不再静默存空值）  → 验证码已发送但未取到会话标识（cid），请把本次诊断记录反馈给开发者
+✅ 诊断里标注 cidSource=NONE  → {"cidSource":"NONE","respKeys":"code,data","dataKeys":""}
+
+===== 场景 5：端到端 发码 → 验证（同一沙箱，共享存储） =====
+✅ 第1步 发码成功  → cid=CID-E2E
+✅ 发码记录已写入本地存储
+✅ ★ 存储里的 cid 与发码返回一致（这是本次 bug 的根因）  → CID-E2E
+✅ 第2步 验证登录成功（不再报"请先获取验证码"）  → {"ok":true,"account":"13800138000","uid":"C1","coid":"C1","shared":false,"local":true}
+✅ ★ 会话已写入本地存储（曾经长度恒为 0）
+✅ ★ 会话 cookie 含根级 cookie 的 u_co_id  → u_cid=134339174120484301; u_co_id=C1; u_co_name=%e9%95%bf%e8%91%9b%e7%88%b6
+✅ 会话 coid 正确  → C1
+✅ 登录态已建立  → {"ok":true,"required":false,"loggedIn":true,"device":"local-device"}
+
+===== 场景 5b：真实响应形状（根级 cookie，无 u_id） =====
+✅ 5b-1 发码成功（cid 取自 data.cId）  → cid=015333275cee…
+✅ ★ 5b-2 真实形状下登录成功（旧代码在这里恒失败）  → {"ok":true,"account":"13800138000","uid":"10541341","coid":"10541341","shared":false,"local":true}
+✅ 5b-3 coid 从根级 cookie 取到  → 10541341
+✅ 5b-4 没有 u_id 时用 coid 顶替 uid 位置  → 10541341
+✅ 5b-5 u_cid 也进了会话 cookie
+✅ 5b-6 u_co_name 也进了会话 cookie
+✅ ★ 5b-7 登录态判定为可用（只认 coid）  → {"ok":true,"loggedIn":true,"bound":true,"fallback":false,"shared":false,"realCookie":true,"account":"13800138000","phone":"13800138000","uid
+✅ 5b-8 /api/app/status 恒为已登录（无口令门禁）  → {"ok":true,"required":false,"loggedIn":true,"device":"local-device"}
+
+===== 场景 5c：u_sso_token 令牌池 =====
+✅ 5c-1 首次业务请求已发出（用于吸收 u_sso_token）
+✅ ★ 5c-2 u_sso_token 已从响应头吸收并落盘  → TOK-FROM-SERVER
+✅ ★ 5c-3 后续业务请求自动带上 u_sso_token  → TOK-FROM-SERVER
+✅ 5c-4 登出清空令牌池
+
+===== 场景 5e：跨登录旧令牌清零 =====
+✅ 5e-1 重新登录成功
+✅ ★ 5e-2 重新登录后旧令牌已被清除（不再污染新会话）  → null
+✅ ★ 5e-3 新会话 cookie 不含旧令牌
+✅ ★ 5e-4 会话记录里的 ssoToken 也不是旧令牌  → (空)
+✅ ★ 5e-5 首个业务请求没有携带旧令牌  → (空)
+
+===== 场景 5d：粘贴 Cookie 已下线 =====
+✅ 5d-1 绑定 Cookie 接口恒返回失败
+✅ 5d-2 错误文案引导用户改用短信验证码  → 本版本已改为只用手机号验证码登录，请切换到「短信验证码」
+
+===== 场景 6：发码冷却 =====
+✅ 60 秒内重复发码被拦  → 请求过于频繁，请 60 秒后再试
+
+===== 场景 7：会话自愈（cookie 藏在各种位置） =====
+✅ 7a data.data.cookie 里的 ids 被补全（自愈成功）  → {"ok":true,"account":"13800138000","uid":"9001","coid":"8001","shared":false,"local":true}
+✅ 7a coid 取到  → 8001
+✅ 7b 平铺在 data 上的 u_id/u_co_id 被补全  → {"ok":true,"account":"tester","uid":"9002","coid":"8002","shared":false,"local":true}
+✅ 7b 未把非 cookie 的 uid/coid 混进来  → 9002/8002
+✅ 7c 彻底拿不到时显式报错且指明缺什么  → 登录成功，但会话里没拿到公司标识（u_co_id），无法查询。请到「设置 → 登录诊断」把最近记录发给开发者
+✅ 7c 错误文案不再提"粘贴 Cookie"
+✅ ★ 7d 无 u_id 也算登录成功（只认 coid）  → {"ok":true,"account":"13800138000","uid":"10541341","coid":"10541341","shared":false,"local":true}
+✅ ★ 7d 登录态可用
+
+===== 场景 8：/api/diag/auth 诊断接口 =====
+✅ 未登录时诊断明确报"无会话"  → {"ok":true,"hasSession":false,"type":"","loginAt":0,"cookieLen":0,"cookieKeys":"","uid":"","coid":"","hasSsoToken":false,"usable":false,"jar
+✅ 登录后诊断显示"有会话且可用"  → {"ok":true,"hasSession":true,"type":"sms","loginAt":1790524395916,"cookieLen":107,"cookieKeys":"u_cid,u_co_id,u_co_name,u_sso_token","uid":"10541341","coid":"10541341","hasSsoToken":true,"usable":true
+✅ 诊断回显 coid  → 10541341
+✅ 诊断里 uid 回退为 coid（无 u_id 时的展示位）  → 10541341
+✅ 诊断列出 cookie 键名（不泄露值）  → u_cid,u_co_id,u_co_name,u_sso_token
+✅ ★ 诊断不泄露 cookie 值
+
+===== 场景 9：失败必须留痕（diagPush） =====
+✅ 留下 verify-shape 诊断记录  → verify-shape,verify
+✅ 记录里写明缺失哪个键  → u_co_id
+✅ 记录里带上响应键名（定位字段位置用）  → code,data
+
+===== 场景 10：脱敏（诊断上报 / 导出） =====
+✅ 10a 不脱敏时确实含会话 cookie 原文（对照组）
+✅ 10b ★ 会话记录里的 cookie 原文已被隐去  → ["{\"account\":\"13800138000\",\"uid\":\"10541341\",\"coid\":\"10541341\",\"type\":\"sms\",\"loginAt\":1790524395920,\"c
+✅ 10c 脱敏后仍保留 coid（排查要用）  → 10541341
+✅ 10d 脱敏后保留 cookie 键名（含 u_sso_token）  → u_cid,u_co_id,u_co_name,u_sso_token
+✅ 10e 脱敏后保留 cookie 长度  → 101
+✅ 10f 诊断原始记录确实含 cookie（所以前端上报时必须过滤）
+✅ 10g ★ 上报过滤器能吃掉长 token  → gotCookie=u_id=1; [长串已隐去 65 字]
+✅ 10h 过滤器不影响正常短文本
+
+===== 场景 11：查询鉴权失效必须显式报错（不再静默空结果）=====
+✅ 11a-1 登录成功（前置条件）  → {"ok":true,"account":"13800138000","uid":"10541341","coid":"10541341","shared":f
+✅ 11a-2 ★ 查询鉴权失效 → ok:false（以前是 ok:true + 空列表）  → ok=false
+✅ 11a-3 ★ 返回 401 让前端能识别重新登录  → HTTP 401
+✅ 11a-4 ★ code 为 AUTH_REQUIRED  → code=AUTH_REQUIRED
+✅ 11a-5 错误文案说明是登录态问题  → 登录态已失效：erp321 登录态已失效
+✅ 11a-6 ★ 留下了 step=search 的诊断记录  → search,bootstrap,verify
+✅ 11a-7 记录里写明"几路全挂"  → 4/4
+✅ 11a-8 记录标记 allAuth=true（便于快速定性）  → true
+✅ 11a-9 记录了错误原文（定因用）  → erp321 登录态已失效
+✅ 11a-10 记录了查询关键词  → 800532
+✅ 11b-1 ★ 真的没搜到 → 仍是 ok:true（不能误报错误）  → ok=true
+✅ 11b-2 空结果正常返回空列表
+✅ 11c-1 网络失败 → ok:false  → ok=false
+✅ 11c-2 ★ 标为 NETWORK_ERROR，不是 AUTH_REQUIRED  → code=NETWORK_ERROR
+✅ 11c-3 ★ 状态码 502（区别于鉴权的 401）  → HTTP 502
+✅ 11c-4 文案说明是网络问题  → 网络请求失败：请求失败: 网络请求失败：Failed to fetch
+✅ 11c-5 ★ 不误导用户去重新登录  → 网络请求失败：请求失败: 网络请求失败：Failed to fetch
+✅ 11c-6 留下 search 诊断记录
+✅ 11c-7 ★ 记录里 allNet=true  → true
+✅ 11c-8 记录网络失败路数  → 4/4
+✅ 11d-1 ★ cfg 缺 coid 时仍能查询（从会话回填）  → ok=true
+✅ 11d-2 ★ 回填后的 coid 已落盘  → 10541341
+✅ 11d-3 确实发出了业务请求  → 5 个
+✅ 11d-4 ★ 没有任何 URL 带着空的 owner_co_id  → 0 个空值
+✅ 11d-5 ★ URL 里带上了正确的 coid  → 10541341
+✅ 11d-6 ★ authorize_co_id 也全部带上  → 10541341
+✅ 12a-1 查询成功  → ok=true
+✅ 12a-2 ★ 成功查询后日志非空  → 11 条
+✅ 12a-3 ★ 有 search-start 起点记录
+✅ 12a-4 ★ 有 search-done 收尾记录
+✅ 12a-5 ★ 有 search-params（含 coid/URL）
+✅ 12a-6 ★ 参数记录里 coid 正确  → 10541341
+✅ 12a-7 ★ 参数记录里有实际 URL  → nent&owner_co_id=10541341&authorize_co_id=10541341
+✅ 12a-8 ★ 每个 outbound 请求都有 done 记录
+✅ 12a-9 记录里含状态码  → 200
+✅ 12a-10 记录里含耗时
+✅ 12a-11 ★ 记录里含响应摘要片段
+✅ 12b-1 ★★ 传输层失败留下了 transport 记录（这是 Failed to fetch 的现场）  → 8 条
+✅ 12b-2 ★ 失败类型标为 NETWORK  → NETWORK
+✅ 12b-3 ★ 保留了浏览器原始报错  → Failed to fetch
+✅ 12b-4 记录了耗时（用来区分超时/秒断）
+✅ 12b-5 ★ 搜索层也留了结论记录
+✅ 12b-6 ★ 结论判定为 NETWORK_ERROR  → NETWORK_ERROR
+✅ 12c-1 ★★ 搜索超时留下了记录（以前完全静默）  → 1 条
+✅ 12c-2 记录了 deadline 值  → 45000
+✅ 12c-3 超时仍按 partial 语义返回  → partial=true
+✅ 12d-1 ★★ 日志里没有 token 原文  → 已检查
+✅ 12d-2 ★ URL 里的长参数被折叠  → 已检查
+✅ 12e-1 清空前有记录
+✅ 12e-2 ★ 清空后记录为 0
+✅ 13a-1 ★★ p_50 被吸收进 cookie 池  → P50VALUE
+✅ 13a-2 ★★ u_json 被吸收进 cookie 池  → JSONVALUE
+✅ 13a-3 ★ WAF 噪音(acw_tc)未被吸收  → undefined
+✅ 13a-4 ★★ 后续搜索带上了 p_50  → true
+✅ 13a-5 ★★ 后续搜索带上了 u_json  → true
+✅ 13a-6 ★ cookieKeys 里能看到 p_50  → u_cid,u_co_id,u_co_name,p_50,u_json
+✅ 13b-1 ★★ 诊断报告 authReady=真（三件套齐全）  → true
+✅ 13b-2 诊断里有 p_50 标记
+✅ 13b-3 诊断里有 u_json 标记
+✅ 13b-4 ★ 报出实际发出的 cookie 键名  → u_cid,u_co_id,u_co_name,p_50,u_json,u_sso_token
+✅ 13c-1 ★★ 登录后旧会话的 p_50 已清除  → undefined
+✅ 13c-2 ★★ 登录后旧会话的 u_json 已清除  → undefined
+✅ 13d-1 ★★ 传输层失败恰好重试一次（共 2 次 fetch）  → 尝试 2 次
+✅ 13d-2 ★★ 重试后查询成功  → ok=true
+✅ 13d-3 ★★ 重试拿到了真实结果  → 1 条
+✅ 13e-1 ★ 鉴权错误不做额外重试  → 2 次
+✅ 14a-0 登录成功（前置条件）  → {"ok":true,"account":"13800138000","uid":"10541341","coid":"10541341","shared":f
+✅ ★ 14a-1 ★★ 根级 cookie 的 p_50 进入会话（白名单丢键 bug 已修）
+✅ ★ 14a-2 ★★ 根级 cookie 的 u_json 进入会话
+✅ ★ 14a-3 根级 cookie 的 u_sso_token 进入会话
+✅ ★ 14a-4 ★★ 业务请求的 cookie 头带上了完整三件套  → u_cid=134339174120484301; u_co_id=10541341; u_co_name=%e9%95%bf%e8%91%9b%e7%88%b6; p_50=P50-ROOT; u_json=UJSON-ROOT; u_s
+✅ ★ 14b-1 ★★ bootstrap 响应的 p_50 被吸收进池子  → FROM-BOOTSTRAP
+✅ ★ 14b-2 bootstrap 响应的 u_json 被吸收
+✅ 14b-3 bootstrap 同样不吸收 WAF 噪音
+✅ ★ 14b-4 bootstrap 吸收项已并入会话 cookie
+✅ ★ 14c-1 ★★ 本次验证响应吸收的 p_50 存活（清池不再抹掉它）  → NEW-P50
+✅ ★ 14c-2 u_json 同理  → NEW-JSON
+✅ 14c-3 旧会话残留确已清零
+✅ ★ 14c-4 令牌池同理：旧的清、新的留  → NEW-TOK
+✅ ★ 14c-5 新令牌进入会话 cookie（提前清池的直接效果）
+
+===== 场景 15：入库接口 ASP.NET 回调契约（第十四轮）=====
+✅ 15a-1 ★★ 带 __CALLBACKPARAM（老实现是空串，服务端直接回 HTML）
+✅ 15a-2 ★★ __CALLBACKPARAM 含 LoadDataToJSON  → {"Method":"LoadDataToJSON","Args":["1","[{\"k\":\"io_date\",\"v\":\"2026-09-08 00:00:00\",
+✅ 15a-3 ★★ 带 owner_co_id  → 10541341
+✅ 15a-4 ★ 带 authorize_co_id  → 10541341
+✅ 15a-5 ★ 带 __VIEWSTATEGENERATOR
+✅ 15a-6 ★ 带 __VIEWSTATE
+✅ 15a-7 ★ 带 _jt_page_count_enabled
+✅ 15a-8 __CALLBACKID=JTable1  → JTable1
+✅ 15a-9 ★ 列表页 size=100（白名单内，90+ 单不被截断）  → 100
+✅ 15a-10 ★★ Args=[page, filtersJSON, "{}"] 三段  → ["1","[{\"k\":\"io_date\",\"v\":\"2026-09-08 00:00:00\",\"c\
+✅ 15a-11 ★★ filters 是 [{k,v,c}] 数组（老实现传的是对象，服务端不认）  → [{"k":"io_date","v":"2026-09-08 00:00:00","c":">="},{"k":"io_date","v":"2026-09-16 00:00:0
+✅ 15a-12 ★ 老字段 _jt_search_json 已清除
+✅ 15a-13 ★ 老字段 io_date_begin 已清除
+✅ 15b-1 ★ 明细表单带 io_id  → IO-9527
+✅ 15b-2 ★ 明细表单带 wms_co_id  → 10541341
+✅ 15b-3 明细页 size=250  → 250
+✅ 15b-4 ★ 明细也走同一回调协议
+✅ 15c-1 ★★ 从两层结构抽出 datas（ReturnValue 是 JSON 字符串）  → 2 条
+✅ 15c-2 行数据可读  → IO-1
+✅ 15c-3 外层原样保留
+✅ 15d-1 ★ 无数字前缀也能解析  → 1 条
+✅ 15e-1 ★★ 回 HTML → 判为登录态失效（不再吐「响应异常」黑话）  → erp321 登录态已失效
+✅ 15e-2 ★ 文案指向登录态  → erp321 登录态已失效
+✅ 15f-1 IsSuccess:false 透出服务端文案  → 查询条件格式错误
+✅ 15f-2 ★ 业务失败不误判为鉴权失败
+✅ 15f-3 ★ 服务端说 token 失效 → 标鉴权错误（前端可引导重登）
+✅ 15g-1 ★★ 入库列表端到端走通  → {"ok":true,"list":[{"ioId":"IO-777","supplier":"某某供应商","created":"2026-09-14 10:20:31","ioDate":"202
+✅ 15g-2 ★ 拿到 1 条  → 1 条
+✅ 15g-3 ★ 字段映射 ioId  → IO-777
+✅ 15g-4 ★ 字段映射 supplier（receiver_name_en）  → 某某供应商
+✅ 15g-5 ★ 字段映射 ioDate  → 2026-09-14
+✅ 15g-6 ★ 字段映射 status  → 已入库
+✅ 15g-7 ★★ 真发出去的报文含 LoadDataToJSON
+✅ 15g-8 ★★ 真发出去的报文含 io_date 过滤（北京时间日界）
+✅ 15g-9 ★ 入库请求带上了令牌（否则必「未登录」）  → u_cid=134339174120484301; u_co_id=10541341; u_co_name=%e9%95%bf%e8%91%9b%e7%88%b
+✅ 15h-1 ★★ 入库明细端到端走通  → {"ok":true,"items":[{"skuName":"测试商品A","props":"红色;M","inQty":5,"existingQty":128,"pic":"https://img
+✅ 15h-2 ★ 字段映射 skuName（name）  → 测试商品A
+✅ 15h-3 ★ 字段映射 props  → 红色;M
+✅ 15h-4 ★ 字段映射 inQty（qty）  → 5
+✅ 15h-5 ★ 字段映射 existingQty（stock_enabled_qty）  → 128
+✅ 15h-6 ★★ 图片 URL 清洗掉反引号（老实现会把反引号拼进 img src → 图片裂）  → https://img.erp321.com/a.jpg
+✅ 15h-7 ★ picBig 映射  → https://img.erp321.com/a_big.jpg
+✅ 15i-1 ★★ 回 HTML 时 ok=false（不是"空的成功"）  → {"ok":false,"code":"AUTH_REQUIRED","error":"入库会话已失效，需要重新登录"}
+✅ 15i-2 ★★ 判为 AUTH_REQUIRED（引导重登，而不是技术黑话）  → AUTH_REQUIRED
+✅ 15i-3 ★ 失败时不返回 list 字段（防止前端渲染空列表）
+✅ 15j-1 被弹去登录页 → ok=false  → {"ok":false,"code":"AUTH_REQUIRED","error":"入库会话已失效，需要重新登录"}
+✅ 15j-2 ★★ 判为 AUTH_REQUIRED（不是笼统的"响应异常"）  → AUTH_REQUIRED
+✅ 15j-3 ★ 文案指向登录态  → 入库会话已失效，需要重新登录
+
+===== 场景 16：入库冷启动自动恢复 =====
+✅ 16-1 旧 SessionId 失效后首次查询自动恢复成功  → {"ok":true,"list":[{"ioId":"IO-COLD","supplier":"冷启动供应商","created":"2026-09-27 10:00:00","ioDate":"2
+✅ 16-2 重试时已改发服务端新签发的 SessionId
+✅ 16-3 新 SessionId 已持久化到本地会话
+✅ 16-4 旧 SessionId 已被清除，不会污染下一次查询
+✅ 16-5 下一次查询直接复用恢复后的会话，不再携带旧 SessionId
+
+===== 结果 =====
+通过 196 项，失败 0 项
+===== 全部通过 =====

@@ -1,0 +1,6 @@
+SAME  www\vendor\api-core.js  86090B vs 86090B  8105C890FD4E / 8105C890FD4E
+SAME  www\app.js  49202B vs 49202B  4B465C4A4D09 / 4B465C4A4D09
+SAME  www\app.css  14932B vs 14932B  A39DCA69ED6F / A39DCA69ED6F
+ERR   www\index.html -> ENOENT: no such file or directory, open 'E:\WorkBuddySpaces\聚水潭库存App\参考\_unpack\assets_public_index.html'
+SAME  聚水潭库存-v1.0-debug.apk(根) vs app-debug.apk(gradle)  1E8368728F9B94C5 / 1E8368728F9B94C5
+APK_SHA256=1E8368728F9B94C5973AE9781F53D0C8A89A5EB29D7147D00077AA9E1E218A0E

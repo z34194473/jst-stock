@@ -1,0 +1,63 @@
+===== 加载模块 =====
+✅ LocalStore 已挂载
+✅ JstApi.dispatch 已挂载
+
+===== 1. 本地存储原语 =====
+✅ kvPut/kvGet 往返
+✅ kvDel 生效
+✅ 命名空间前缀 jstk. 生效
+
+===== 2. 健康检查 / 路由 =====
+✅ /api/health 正常  → jst-stock-app-local
+✅ 未知路由返回 404
+
+===== 3. 口令门禁已彻底移除 =====
+✅ /api/app/status 恒为"无需口令"，前端不会被拦  → {"ok":true,"required":false,"loggedIn":true,"device":"local-device"}
+
+===== 4. 未登录时应被拦住 =====
+✅ 未登录查询 → 401 AUTH_REQUIRED
+✅ 未登录拉店铺 → 401
+✅ 未登录读配置 → 401
+✅ /api/global/status 固定返回"本机模式无共享态"  → local-only
+
+===== 5. 会话自检 =====
+✅ /api/diag/session 报告本机无会话  → {"mode":"local-app","willUse":"none","store":"localStorage"}
+
+===== 6. 写入一个"假会话"，验证登录态链路 =====
+✅ 登录态识别正确  → {"loggedIn":true,"uid":"18213826","coid":"10541341"}
+✅ shared / fallback 恒为 false（无团队共享态）
+✅ 已登录后读配置 → 200
+✅ pageSize 默认 200  → 200
+✅ 写配置（含店铺）成功
+
+===== 7. 残缺会话应被判为不可用 =====
+✅ 只有 u_sso_token、缺 u_id/u_co_id → 判为不可用（个人会话残缺）
+
+===== 8. 过期会话应被自动清除 / 登出 =====
+✅ 登出接口正常
+✅ 登出后会话即失效
+
+===== 9. 记录读写（per 本机） =====
+✅ 读历史记录
+✅ 清空历史记录
+✅ 清空后历史为空
+
+===== 10. 无网络时必须优雅降级（不抛未捕获异常） =====
+✅ 查询在无网时明确报错，不再假装成功返回空结果  → ok=false
+✅ 无网查询返回 502（区分于鉴权的 401）  → HTTP 502
+✅ 无网查询带可读错误文案  → 网络请求失败：请求失败: __NO_NETWORK__
+✅ ★ 无网明确标为 NETWORK_ERROR  → code=NETWORK_ERROR
+✅ 无网不等于鉴权失效（不误报 AUTH_REQUIRED）  → code=NETWORK_ERROR
+✅ 返回耗时字段 elapsedMs  → 1052 ms
+✅ 拉店铺无网 → 400 且带可读错误  → 请求失败: __NO_NETWORK__
+✅ 入库列表无网 → 走错误分支（不崩）  → HTTP 400
+✅ 发码无网 → 可读错误  → 发送失败：__NO_NETWORK__
+
+===== 11. 本地数据导出 / 清空 =====
+✅ dump() 能导出数据  → req:log, cfg, s:expired-test, s:local-device, u:local-device, diag:sms
+✅ wipe() 清空全部本机数据
+✅ localStorage 内 jstk.* 已全部清除
+
+===== 结果 =====
+通过 36 项，失败 0 项
+===== 全部通过 =====
