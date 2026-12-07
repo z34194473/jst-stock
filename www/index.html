@@ -2,16 +2,26 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- ★ 关键：maximum-scale=1 + user-scalable=no 锁死页面缩放；
+     配合 app.css 里输入框统一 16px，iOS 聚焦输入框时不会再整页放大 -->
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>聚水潭库存</title>
-<meta name="theme-color" content="#F4511E">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<meta name="color-scheme" content="light dark">
+<!-- 别把页面里的手机号自动变成蓝色拨号链接 -->
+<meta name="format-detection" content="telephone=no,date=no,address=no,email=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="聚水潭库存">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
 <div id="app">
 
-  <!-- ═══════════ 顶栏（最小化单行） ═══════════ -->
+  <!-- ═══════════ 顶部导航栏（iOS 毛玻璃 44pt） ═══════════ -->
   <header class="app-header">
     <div class="header-glow"></div>
     <div class="header-inner">
@@ -46,12 +56,12 @@
               <circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
               <line x1="20.5" y1="20.5" x2="16.2" y2="16.2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
             </svg>
-            <input id="kw" type="text" placeholder="货号 / 款式编码 / 备注 / 商品编码" enterkeyhint="search" autocomplete="off" spellcheck="false">
+            <input id="kw" type="text" placeholder="货号 / 款式编码 / 备注 / 商品编码" enterkeyhint="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
             <button class="kw-clear" id="kw-clear" type="button" aria-label="清空" hidden>✕</button>
           </div>
         </div>
         <div class="btn-row">
-          <button id="btn-search" class="btn-primary" style="flex:2;">查 询</button>
+          <button id="btn-search" class="btn-primary" style="flex:2;">查询</button>
           <button id="btn-paste" class="btn-ghost" style="flex:1;">
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
               <rect x="5" y="4" width="14" height="17" rx="2" stroke="currentColor" stroke-width="1.8"/>
@@ -71,10 +81,12 @@
 
     <!-- ═══════════ 入库 ═══════════ -->
     <section class="page hidden" id="page-purchase">
+      <div class="page-head">
+        <div class="page-title">入库</div>
+      </div>
       <div class="card toolbar-card">
         <div class="purchase-toolbar">
-          <span class="toolbar-title">入库单</span>
-          <label class="field-label" style="margin:0 6px 0 4px;">日期范围</label>
+          <label class="field-label" style="margin:0 6px 0 2px;">日期范围</label>
           <select id="pdays" class="field mode-select" style="flex:1;">
             <option value="3">最近 3 天</option>
             <option value="7" selected>最近 7 天</option>
@@ -87,10 +99,10 @@
       <div id="purchase-list"><div class="empty">点击「查询」加载入库单</div></div>
       <div id="p-reauth" class="err-card hidden">
         <div>入库会话已过期，输入验证码即可自动恢复（无需去设置）</div>
-        <input class="field" id="ra-phone" placeholder="手机号" inputmode="numeric" style="margin:8px 0 6px;">
-        <div class="add-shop-row"><input class="field" id="ra-code" placeholder="验证码" inputmode="numeric" style="flex:1;">
+        <input class="field" id="ra-phone" placeholder="手机号" type="tel" inputmode="numeric" autocomplete="tel" style="margin:10px 0 8px;">
+        <div class="add-shop-row"><input class="field" id="ra-code" placeholder="验证码" type="tel" inputmode="numeric" autocomplete="one-time-code" style="flex:1;">
           <button class="btn-mini" id="ra-send">获取验证码</button></div>
-        <button class="btn-primary" id="ra-login" style="margin-top:8px;">登录并重新查询</button>
+        <button class="btn-primary" id="ra-login" style="margin-top:10px;width:100%;">登录并重新查询</button>
         <div class="status" id="ra-msg"></div>
       </div>
     </section>
@@ -106,6 +118,9 @@
 
     <!-- ═══════════ 设置 ═══════════ -->
     <section class="page hidden" id="page-settings">
+      <div class="page-head">
+        <div class="page-title">设置</div>
+      </div>
 
       <div class="card set-group">
         <div class="section-title">erp321 账号 <span class="tag">绑定在你手机上</span></div>
@@ -130,7 +145,7 @@
             <span class="panel-note" style="flex:1.2;padding:0;">库存 ≤ 该值预警标红</span>
           </div>
         </div>
-        <div class="panel-note">同步选项：ignore / noInventorySyncZero / filterType / 忽略单品设置 在下方高级项维护</div>
+        <div class="panel-note" style="margin-top:10px;">同步选项：ignore / noInventorySyncZero / filterType / 忽略单品设置 在下方高级项维护</div>
       </div>
 
       <div class="card set-group">
@@ -191,7 +206,7 @@
 
   </main>
 
-  <!-- ═══════════ 底部 Tab（内联 SVG 图标，换图直接替换 svg 内容） ═══════════ -->
+  <!-- ═══════════ 底部 Tab（iOS 标准 49pt + 安全区，内联 SVG 图标） ═══════════ -->
   <nav class="tab-bar">
     <button class="tab active" data-page="sync">
       <span class="tab-ico" id="ico-sync">
