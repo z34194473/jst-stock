@@ -1,0 +1,26 @@
+{
+  "id": "/jst/",
+  "name": "聚水潭库存",
+  "short_name": "聚水潭库存",
+  "description": "查库存、同步多店铺库存、查入库单",
+  "lang": "zh-CN",
+  "dir": "ltr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui", "browser"],
+  "orientation": "any",
+  "background_color": "#F2F2F7",
+  "theme_color": "#F2F2F7",
+  "categories": ["business", "productivity", "utilities"],
+  "prefer_related_applications": false,
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "查库存", "short_name": "查库存", "url": "./?p=sync" },
+    { "name": "查入库单", "short_name": "入库", "url": "./?p=purchase" }
+  ]
+}
