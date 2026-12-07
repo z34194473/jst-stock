@@ -670,6 +670,47 @@ const MIME = {
   '.txt': 'text/plain; charset=utf-8',
 };
 
+// 动态 manifest：把口令编进 start_url / shortcuts，装到桌面后点开就能直接进
+function serveManifest(res) {
+  let raw;
+  try {
+    raw = fs.readFileSync(path.join(ROOT, 'manifest.webmanifest'), 'utf8');
+  } catch (e) {
+    sendJson(res, 404, { error: 'manifest 缺失' });
+    return;
+  }
+  let obj;
+  try {
+    obj = JSON.parse(raw);
+  } catch (e) {
+    res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' });
+    res.end('manifest 不是合法 JSON');
+    return;
+  }
+  if (GATE_KEY) {
+    const q = '?k=' + encodeURIComponent(GATE_KEY);
+    const withKey = (u) => {
+      const s = String(u || './');
+      if (s.indexOf('k=') >= 0) return s;
+      return s + (s.indexOf('?') >= 0 ? '&' : '?') + 'k=' + encodeURIComponent(GATE_KEY);
+    };
+    obj.start_url = withKey(obj.start_url || './');
+    if (Array.isArray(obj.shortcuts)) {
+      obj.shortcuts.forEach((s) => {
+        if (s && s.url) s.url = withKey(s.url);
+      });
+    }
+    void q;
+  }
+  const out = JSON.stringify(obj, null, 2);
+  res.writeHead(200, {
+    'content-type': 'application/manifest+json; charset=utf-8',
+    'content-length': Buffer.byteLength(out),
+    'cache-control': 'no-cache, must-revalidate',
+  });
+  res.end(out);
+}
+
 function serveStatic(req, res, pathname) {
   let rel = decodeURIComponent(pathname);
   if (rel === '/' || rel === '') rel = '/index.html';
@@ -742,11 +783,32 @@ const server = http.createServer(async (req, res) => {
     if (!gateOk(req, res, url)) {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
       res.end(
-        '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
-          '<body style="font:16px/1.6 -apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;padding:40px;color:#1c1c1e">' +
-          '<h3 style="font-weight:600">需要访问口令</h3>' +
-          '<p style="color:#6e6e73">请在网址后面加上 <code>?k=你的口令</code>，例如 <code>/jst/?k=XXXX</code>。' +
-          '验证一次后会记住 180 天。</p></body>'
+        '<!doctype html><meta charset="utf-8">' +
+          '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">' +
+          '<meta name="apple-mobile-web-app-capable" content="yes">' +
+          '<title>需要访问口令</title>' +
+          '<body style="font:16px/1.6 -apple-system,BlinkMacSystemFont,\'PingFang SC\',sans-serif;padding:40px 24px;color:#1c1c1e;background:#F2F2F7;margin:0">' +
+          '<div style="max-width:420px;margin:0 auto">' +
+          '<h3 style="font-weight:600;margin:0 0 8px">需要访问口令</h3>' +
+          '<p style="color:#6e6e73;margin:0 0 20px">输入一次即可，这台设备会记住 180 天。</p>' +
+          '<form id="f" style="display:flex;gap:10px">' +
+          '<input id="k" name="k" placeholder="访问口令" autocomplete="off" autocapitalize="off" spellcheck="false" ' +
+          'style="flex:1;min-width:0;font-size:17px;padding:12px 14px;border:0;border-radius:12px;background:#fff;outline:none;box-shadow:0 0 0 1px rgba(60,60,67,.13)">' +
+          '<button type="submit" style="flex:none;font:600 17px/1 -apple-system;padding:0 22px;border:0;border-radius:12px;background:#FF9500;color:#fff;cursor:pointer">进入</button>' +
+          '</form>' +
+          '<p style="color:#8e8e93;font-size:13px;margin:16px 0 0">也可以在网址后面直接加 <code>?k=口令</code>，例如 <code>/jst/?k=XXXX</code>。</p>' +
+          '</div>' +
+          '<script>' +
+          '(function(){var base=location.pathname.replace(/[^\\/]*$/,"");' +
+          'function go(v){location.replace(base+"?k="+encodeURIComponent(v));}' +
+          'var tried=/[?&]k=/.test(location.search||"");' +
+          'if(!tried){var saved="";try{saved=localStorage.getItem("jstk.gate")||"";}catch(e){}' +
+          'if(saved){go(saved);return;}}' +
+          'document.getElementById("f").addEventListener("submit",function(e){' +
+          'e.preventDefault();var v=(document.getElementById("k").value||"").trim();if(!v)return;go(v);});' +
+          '})();' +
+          '</script>' +
+          '</body>'
       );
       return;
     }
@@ -756,6 +818,14 @@ const server = http.createServer(async (req, res) => {
       res.end('405');
       return;
     }
+
+    // 桌面/PWA 安装后打开的是 start_url，独立应用的 cookie 存储与浏览器分离，
+    // 靠 jst_gate cookie 放行不可靠 → 把口令直接编进 start_url 和快捷方式
+    if (pathname === '/manifest.webmanifest') {
+      serveManifest(res);
+      return;
+    }
+
     serveStatic(req, res, pathname);
   } catch (e) {
     log('handler error', e && e.stack ? e.stack : e);
