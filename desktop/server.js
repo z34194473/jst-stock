@@ -1,98 +1,148 @@
+#!/usr/bin/env node
+/**
+ * 聚水潭库存 · 桌面网页版 / PWA 服务端
+ *
+ * 职责：
+ *   1. 静态托管 public/
+ *   2. POST /gw         —— 同源反代 erp321（浏览器拿不到跨域 Cookie，必须过这一层）
+ *   3. 服务端 Cookie 罐 —— 登录一次之后 cookie 存在服务器，/gw 自动注入，浏览器不用管
+ *   4. www 会话自动续期 —— 复刻 api-core.js 的 ensureWwwSession 算法，定时保活
+ *   5. /api/*           —— 会话状态、导入、立即续期、诊断日志
+ *
+ * 零依赖，Node 18+。
+ */
 'use strict';
 
-/**
- * 聚水潭库存 · 桌面网页版 服务端
- *
- * 为什么需要服务端：
- *   浏览器不允许 JS 自己设置 Cookie 请求头，也不允许读取跨域响应的 Set-Cookie，
- *   而 erp321 的整套会话（u_sso_token / p_50 / u_json / ASP.NET_SessionId）全靠
- *   手动 Cookie 头传递。Capacitor 版靠原生 CapacitorHttp 绕过了这一层，
- *   纯浏览器没有这个特权，所以必须有一个同源代理把 Cookie 原样搬运。
- *
- * 设计要点：
- *   · 零依赖，只用 Node 标准库（服务器上是 Node 18）
- *   · 只做一件事：把 {u,m,h,b} 原样转发到 erp321，把 {s,h,b} 原样带回
- *   · 前端逻辑零改动：代理在 window.fetch 上打补丁，api-core.js 一行未改
- *   · 白名单域名，防止被当成任意 URL 的开放代理
- */
+const http = require('node:http');
+const https = require('node:https');
+const fs = require('node:fs');
+const path = require('node:path');
+const zlib = require('node:zlib');
+const crypto = require('node:crypto');
+const util = require('node:util');
 
-const http = require('http');
-const https = require('https');
-const fs = require('fs');
-const path = require('path');
-const zlib = require('zlib');
-const { URL } = require('url');
-
-const ROOT = path.join(__dirname, 'public');
-const PORT = parseInt(process.env.PORT || '7867', 10);
+// ───────────────────────── 配置 ─────────────────────────
+const PORT = Number(process.env.PORT || 7867);
 const BIND = process.env.BIND || '127.0.0.1';
-const MAX_JSON = 8 * 1024 * 1024;
-const UP_TIMEOUT = parseInt(process.env.UP_TIMEOUT || '25000', 10);
+const ROOT = process.env.ROOT || path.join(__dirname, 'public');
+const DATA = process.env.DATA || path.join(__dirname, 'data');
+const UP_TIMEOUT = Number(process.env.UP_TIMEOUT || 25000);
+const RL_MAX = Number(process.env.RL_MAX || 600);
+const GATE_KEY = process.env.GATE_KEY || '';
+const KEEP_MS = Number(process.env.KEEP_MS || 6 * 60 * 1000);      // www 保活间隔
+const APIPROBE_MS = Number(process.env.APIPROBE_MS || 30 * 60 * 1000); // 登录态探测间隔
+const JAR_FILE = path.join(DATA, 'session.json');
 
-// 允许代理的目标域名（后缀匹配，含子域）
+const UA_MOBILE =
+  'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 ' +
+  '(KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1';
+
 const ALLOW = ['erp321.com', 'jd.com'];
+const WWW_HOME = 'https://www.erp321.com/';
+const WWW_LOGIN = 'https://www.erp321.com/login.aspx';
+const WWW_PURCHASE = 'https://www.erp321.com/app/scm/purchasein/purchasein.aspx';
+const LOGIN_PATH_HINT = /WebLogin|SendVerification|VerificationV2/i;
 
-const MIME = {
-  '.html': 'text/html; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.js': 'application/javascript; charset=utf-8',
-  '.mjs': 'application/javascript; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.svg': 'image/svg+xml',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.gif': 'image/gif',
-  '.webp': 'image/webp',
-  '.ico': 'image/x-icon',
-  '.woff': 'font/woff',
-  '.woff2': 'font/woff2',
-  '.ttf': 'font/ttf',
-  '.txt': 'text/plain; charset=utf-8',
-  '.map': 'application/json; charset=utf-8',
-};
+// 逐跳头，不转发
+const DROP_REQ = new Set([
+  'host', 'connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization',
+  'te', 'trailer', 'transfer-encoding', 'upgrade', 'content-length', 'accept-encoding',
+]);
+const DROP_RES = new Set([
+  'connection', 'keep-alive', 'transfer-encoding', 'content-encoding', 'content-length',
+  'set-cookie', 'strict-transport-security', 'content-security-policy',
+  'content-security-policy-report-only', 'x-frame-options',
+]);
 
-const httpsAgent = new https.Agent({
-  keepAlive: true,
-  maxSockets: 48,
-  keepAliveMsecs: 20000,
-  timeout: 30000,
-});
-
-function hostAllowed(host) {
-  const h = String(host || '').toLowerCase();
-  if (!h) return false;
-  for (let i = 0; i < ALLOW.length; i++) {
-    const s = ALLOW[i];
-    if (h === s || h.slice(-(s.length + 1)) === '.' + s) return true;
-  }
-  return false;
+// ───────────────────────── 小工具 ─────────────────────────
+function log(...a) {
+  console.log(new Date().toISOString(), util.format(...a));
 }
 
-function sendJson(res, code, obj) {
-  let buf;
+function cookieVal(cookie, key) {
+  const s = String(cookie || '');
+  for (const p of s.split(';')) {
+    const i = p.indexOf('=');
+    if (i < 0) continue;
+    if (p.slice(0, i).trim() === key) return p.slice(i + 1).trim();
+  }
+  return '';
+}
+
+function cookieRemove(cookie, key) {
+  return String(cookie || '')
+    .split(';')
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .filter((p) => {
+      const i = p.indexOf('=');
+      return !(i > 0 && p.slice(0, i).trim() === key);
+    })
+    .join('; ');
+}
+
+function cookieMerge(base, setCookies) {
+  let out = String(base || '');
+  for (const sc of setCookies || []) {
+    const first = String(sc).split(';')[0];
+    const i = first.indexOf('=');
+    if (i <= 0) continue;
+    const k = first.slice(0, i).trim();
+    const v = first.slice(i + 1).trim();
+    if (!k) continue;
+    const dead = /max-age\s*=\s*0\b/i.test(sc) || /expires\s*=\s*thu,?\s*01\s*jan\s*1970/i.test(sc);
+    out = cookieRemove(out, k);
+    if (dead) continue;
+    if (v) out = out ? out + '; ' + k + '=' + v : k + '=' + v;
+  }
+  return out;
+}
+
+function cookieKeys(cookie) {
+  return String(cookie || '')
+    .split(';')
+    .map((s) => s.split('=')[0].trim())
+    .filter(Boolean);
+}
+
+function cookieIds(cookie) {
+  return {
+    uid: cookieVal(cookie, 'u_id'),
+    coid: cookieVal(cookie, 'u_co_id'),
+    cid: cookieVal(cookie, 'u_cid'),
+  };
+}
+
+function cookieAccount(cookie) {
+  const raw = cookieVal(cookie, 'u_name');
+  if (!raw) return '';
   try {
-    buf = Buffer.from(JSON.stringify(obj), 'utf8');
+    return decodeURIComponent(raw);
   } catch (e) {
-    buf = Buffer.from(JSON.stringify({ e: 'serialize failed: ' + e.message }), 'utf8');
+    return raw;
   }
-  res.writeHead(code, {
-    'content-type': 'application/json; charset=utf-8',
-    'content-length': buf.length,
-    'cache-control': 'no-store',
-  });
-  res.end(buf);
 }
 
-function readBody(req, limit) {
+function hostAllowed(u) {
+  let h;
+  try {
+    h = new URL(u).hostname.toLowerCase();
+  } catch (e) {
+    return false;
+  }
+  if (!/^https?:$/.test(new URL(u).protocol)) return false;
+  return ALLOW.some((d) => h === d || h.endsWith('.' + d));
+}
+
+function readBody(req, limit = 8 * 1024 * 1024) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let n = 0;
     req.on('data', (c) => {
       n += c.length;
       if (n > limit) {
-        reject(new Error('请求体过大'));
-        try { req.destroy(); } catch (e) { /* ignore */ }
+        reject(new Error('body too large'));
+        req.destroy();
         return;
       }
       chunks.push(c);
@@ -102,172 +152,475 @@ function readBody(req, limit) {
   });
 }
 
-function decodeBody(buf, enc) {
-  const e = String(enc || '').toLowerCase();
-  if (!e || e === 'identity') return buf;
-  try {
-    if (e.indexOf('br') >= 0) return zlib.brotliDecompressSync(buf);
-    if (e.indexOf('gzip') >= 0) return zlib.gunzipSync(buf);
-    if (e.indexOf('deflate') >= 0) return zlib.inflateSync(buf);
-  } catch (err) {
-    // 解压失败就当原始字节处理，至少不丢内容
-  }
-  return buf;
+function sendJson(res, code, obj) {
+  const body = Buffer.from(JSON.stringify(obj), 'utf8');
+  res.writeHead(code, {
+    'content-type': 'application/json; charset=utf-8',
+    'content-length': body.length,
+    'cache-control': 'no-store',
+  });
+  res.end(body);
 }
 
-// 逐跳头 + 由 Node 自己重算的头，一律不透传
-const DROP_REQ_HEADERS = [
-  'host', 'connection', 'content-length', 'accept-encoding', 'transfer-encoding',
-  'keep-alive', 'upgrade', 'proxy-authorization', 'te', 'trailer', 'proxy-connection',
-];
-const DROP_RES_HEADERS = [
-  'content-encoding', 'content-length', 'transfer-encoding', 'connection',
-  'keep-alive', 'proxy-connection',
-];
+function parseQuery(url) {
+  const i = url.indexOf('?');
+  const out = {};
+  if (i < 0) return out;
+  for (const kv of url.slice(i + 1).split('&')) {
+    if (!kv) continue;
+    const j = kv.indexOf('=');
+    const k = decodeURIComponent(j < 0 ? kv : kv.slice(0, j));
+    const v = j < 0 ? '' : decodeURIComponent(kv.slice(j + 1));
+    out[k] = v;
+  }
+  return out;
+}
 
-function upstream(target, method, headers, bodyBuf) {
+function reqCookies(req) {
+  const out = {};
+  for (const p of String(req.headers.cookie || '').split(';')) {
+    const i = p.indexOf('=');
+    if (i > 0) out[p.slice(0, i).trim()] = p.slice(i + 1).trim();
+  }
+  return out;
+}
+
+// ───────────────────────── 会话罐 ─────────────────────────
+const jar = {
+  cookie: '',
+  sso: '',
+  coid: '',
+  uid: '',
+  account: '',
+  loginAt: 0,
+  wwwAt: 0,        // 最近一次确认 www 会话可用
+  wwwOk: null,     // null=未探测
+  keepAt: 0,       // 最近一次保活
+  keepOk: null,
+  renewCount: 0,
+  apiOk: null,
+  apiAt: 0,
+  lastErr: '',
+  log: [],
+};
+
+let jarDirty = false;
+
+function jarLoad() {
+  try {
+    const raw = fs.readFileSync(JAR_FILE, 'utf8');
+    const j = JSON.parse(raw);
+    Object.assign(jar, j);
+    if (!jar.log || !Array.isArray(jar.log)) jar.log = [];
+    log('jar loaded, keys=%s len=%d', cookieKeys(jar.cookie).length, String(jar.cookie).length);
+  } catch (e) {
+    if (e.code !== 'ENOENT') log('jar load failed:', e.message);
+  }
+}
+
+let jarSaveTimer = null;
+function jarTouch() {
+  jarDirty = true;
+  if (jarSaveTimer) return;
+  jarSaveTimer = setTimeout(() => {
+    jarSaveTimer = null;
+    jarSaveNow();
+  }, 400);
+}
+
+function jarSaveNow() {
+  if (!jarDirty) return;
+  jarDirty = false;
+  try {
+    fs.mkdirSync(DATA, { recursive: true });
+    const tmp = JAR_FILE + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(jar), { mode: 0o600 });
+    fs.renameSync(tmp, JAR_FILE);
+  } catch (e) {
+    log('jar save failed:', e.message);
+  }
+}
+
+function jarLog(entry) {
+  jar.log.push(Object.assign({ t: Date.now() }, entry));
+  if (jar.log.length > 80) jar.log.splice(0, jar.log.length - 80);
+  jarTouch();
+}
+
+function jarUsable() {
+  if (!jar.cookie) return false;
+  return !!cookieIds(jar.cookie).coid;
+}
+
+function jarApplyCookie(cookie, why) {
+  if (!cookie) return;
+  const before = jar.cookie;
+  jar.cookie = cookie;
+  const ids = cookieIds(cookie);
+  if (ids.coid) jar.coid = ids.coid;
+  if (ids.uid) jar.uid = ids.uid;
+  const acc = cookieAccount(cookie);
+  if (acc) jar.account = acc;
+  const sso = cookieVal(cookie, 'u_sso_token');
+  if (sso) jar.sso = sso;
+  if (before !== cookie) jarTouch();
+  if (why) log('jar cookie updated (%s) keys=%s', why, cookieKeys(cookie).join(','));
+}
+
+// ───────────────────────── 上游请求 ─────────────────────────
+const agent = new https.Agent({ keepAlive: true, maxSockets: 48, timeout: 30000 });
+
+function upstream(method, url, headers, bodyBuf, timeout) {
   return new Promise((resolve, reject) => {
     let u;
     try {
-      u = new URL(target);
+      u = new URL(url);
     } catch (e) {
-      reject(new Error('目标 URL 不合法'));
+      reject(new Error('URL 非法'));
       return;
     }
-    if (u.protocol !== 'https:' && u.protocol !== 'http:') {
-      reject(new Error('只支持 http/https'));
-      return;
-    }
-    if (!hostAllowed(u.hostname)) {
-      reject(new Error('目标域名不在白名单：' + u.hostname));
-      return;
-    }
-
     const isHttps = u.protocol === 'https:';
     const mod = isHttps ? https : http;
-    const h = {};
-    const src = headers || {};
-    Object.keys(src).forEach((k) => {
-      const lk = String(k).toLowerCase();
-      if (DROP_REQ_HEADERS.indexOf(lk) >= 0) return;
-      if (src[k] === undefined || src[k] === null) return;
-      h[k] = String(src[k]);
-    });
-    h['Host'] = u.host;
-    h['Accept-Encoding'] = 'gzip, deflate';
-    if (bodyBuf && bodyBuf.length) h['Content-Length'] = String(bodyBuf.length);
-
-    const opts = {
-      protocol: u.protocol,
+    const opt = {
+      method,
       hostname: u.hostname,
       port: u.port || (isHttps ? 443 : 80),
       path: u.pathname + u.search,
-      method: (method || 'GET').toUpperCase(),
-      headers: h,
-      timeout: UP_TIMEOUT,
+      headers,
+      timeout: timeout || UP_TIMEOUT,
     };
-    if (isHttps) opts.agent = httpsAgent;
+    if (isHttps) opt.agent = agent;
 
-    const req = mod.request(opts, (resp) => {
+    const t0 = Date.now();
+    const req = mod.request(opt, (r) => {
       const chunks = [];
-      resp.on('data', (c) => chunks.push(c));
-      resp.on('end', () => {
-        const raw = Buffer.concat(chunks);
-        const out = decodeBody(raw, resp.headers['content-encoding']);
-        const rh = {};
-        Object.keys(resp.headers).forEach((k) => {
-          if (DROP_RES_HEADERS.indexOf(k) >= 0) return;
-          const v = resp.headers[k];
-          if (k === 'set-cookie') {
-            rh[k] = Array.isArray(v) ? v.slice() : [v];
-            return;
-          }
-          rh[k] = Array.isArray(v) ? v.join(', ') : v;
+      r.on('data', (c) => chunks.push(c));
+      r.on('end', () => {
+        let buf = Buffer.concat(chunks);
+        const enc = String(r.headers['content-encoding'] || '').toLowerCase();
+        try {
+          if (enc === 'gzip') buf = zlib.gunzipSync(buf);
+          else if (enc === 'deflate') buf = zlib.inflateSync(buf);
+          else if (enc === 'br') buf = zlib.brotliDecompressSync(buf);
+        } catch (e) {
+          /* 保持原样 */
+        }
+        let setCookies = r.headers['set-cookie'] || [];
+        if (!Array.isArray(setCookies)) setCookies = [setCookies];
+        resolve({
+          status: r.statusCode || 0,
+          headers: r.headers,
+          setCookies,
+          text: buf.toString('utf8'),
+          buf,
+          url: u.href,
+          ms: Date.now() - t0,
         });
-        resolve({ status: resp.statusCode || 0, headers: rh, body: out });
       });
-      resp.on('error', reject);
     });
-
-    req.on('timeout', () => {
-      req.destroy(new Error('上游超时（' + UP_TIMEOUT + 'ms）'));
-    });
+    req.on('timeout', () => req.destroy(new Error('上游超时')));
     req.on('error', reject);
     if (bodyBuf && bodyBuf.length) req.write(bodyBuf);
     req.end();
   });
 }
 
-// ── 简易限流：防止代理被当成免费加速器猛刷，把出口 IP 打进 erp321 风控 ──
-const RL_WINDOW = 60 * 1000;
-const RL_MAX = parseInt(process.env.RL_MAX || '300', 10);
-const rlMap = new Map();
-
-function rateLimited(req) {
-  const ip = (req.headers['x-forwarded-for'] || '').split(',')[0].trim()
-    || (req.socket && req.socket.remoteAddress) || 'unknown';
-  const now = Date.now();
-  let rec = rlMap.get(ip);
-  if (!rec || now - rec.ts > RL_WINDOW) {
-    rec = { ts: now, n: 0 };
-    rlMap.set(ip, rec);
-  }
-  rec.n += 1;
-  if (rlMap.size > 4096) {
-    // 防止 Map 无限增长
-    rlMap.forEach((v, k) => { if (now - v.ts > RL_WINDOW) rlMap.delete(k); });
-  }
-  return rec.n > RL_MAX;
+// ───────────────────────── www 会话探测 / 重建 ─────────────────────────
+function wwwPageState(r) {
+  const body = String(r.text || '');
+  const loc = String((r.headers && r.headers.location) || '');
+  const notLogin = /用户未登录|异常描述|login\.aspx/i.test(body + ' ' + loc);
+  const empty = body.replace(/\s+/g, '').length < 80;
+  return {
+    ok: Number(r.status) === 200 && !loc && !notLogin && !empty,
+    status: Number(r.status),
+    loc,
+    notLogin,
+    empty,
+    len: body.length,
+    head: body.replace(/\s+/g, ' ').slice(0, 80),
+  };
 }
 
-async function handleGw(req, res) {
-  const t0 = Date.now();
-  if (rateLimited(req)) {
-    sendJson(res, 429, { e: '请求过于频繁，请稍候（每分钟上限 ' + RL_MAX + ' 次）' });
-    return;
-  }
-  let payload;
-  try {
-    const buf = await readBody(req, MAX_JSON);
-    payload = JSON.parse(buf.toString('utf8') || '{}');
-  } catch (e) {
-    sendJson(res, 400, { e: '请求解析失败：' + e.message });
-    return;
-  }
+async function fetchWww(url, cookie, referer) {
+  const sso = jar.sso || cookieVal(cookie, 'u_sso_token') || '';
+  const h = {
+    accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+    'accept-language': 'zh-CN,zh;q=0.9',
+    'user-agent': UA_MOBILE,
+    cookie: cookie || '',
+    referer: referer || WWW_LOGIN,
+    origin: 'https://www.erp321.com',
+  };
+  if (sso) h.u_sso_token = sso;
+  const r = await upstream('GET', url, h, null, 15000);
+  return { resp: r, cookie: cookieMerge(cookie, r.setCookies), state: wwwPageState(r) };
+}
 
-  const target = payload.u;
-  const method = String(payload.m || 'GET').toUpperCase();
-  const headers = payload.h || {};
-  const bodyStr = typeof payload.b === 'string' ? payload.b : '';
-  const bodyBuf = bodyStr ? Buffer.from(bodyStr, 'utf8') : null;
+let wwwEnsurePromise = null;
 
-  try {
-    const r = await upstream(target, method, headers, bodyBuf);
-    sendJson(res, 200, {
-      s: r.status,
-      h: r.headers,
-      b: r.body.toString('utf8'),
-      n: r.body.length,
-      ms: Date.now() - t0,
+async function ensureWww(force, skipProbe) {
+  if (!jarUsable()) return { ok: false, reason: 'no-session' };
+  if (!force && !skipProbe && jar.wwwAt && Date.now() - jar.wwwAt < 2 * 60 * 1000) {
+    return { ok: jar.wwwOk !== false, cached: true };
+  }
+  if (wwwEnsurePromise) return wwwEnsurePromise;
+
+  wwwEnsurePromise = (async () => {
+    const started = Date.now();
+    let current = String(jar.cookie || '');
+    let probe = null;
+
+    if (!skipProbe) {
+      try {
+        const p = await fetchWww(WWW_PURCHASE, current, WWW_HOME);
+        current = p.cookie;
+        probe = p.state;
+        if (p.state.ok) {
+          jarApplyCookie(current, 'probe-ok');
+          jar.wwwAt = Date.now();
+          jar.wwwOk = true;
+          jar.keepAt = Date.now();
+          jar.keepOk = true;
+          jar.lastErr = '';
+          jarLog({ kind: 'www', mode: 'probe', ok: true, status: p.state.status, ms: Date.now() - started });
+          return { ok: true, mode: 'probe', cookie: current };
+        }
+      } catch (e) {
+        probe = { err: String(e.message || e).slice(0, 140) };
+      }
+    } else {
+      probe = { skipped: true };
+    }
+
+    // 重建：先清掉失效的 ASP.NET_SessionId，再从首页走 SSO 落地
+    let merged = cookieRemove(current, 'ASP.NET_SessionId');
+    const a = {};
+    try {
+      let page = await fetchWww(WWW_HOME, merged, WWW_LOGIN);
+      merged = page.cookie;
+      a.home = { state: page.state, setKeys: page.resp.setCookies.map((x) => String(x).split('=')[0]) };
+      let loc = String(page.resp.headers.location || '');
+      let hops = 0;
+      while (loc && hops < 2) {
+        hops += 1;
+        const abs = /^https?:\/\//i.test(loc)
+          ? loc
+          : 'https://www.erp321.com' + (loc.charAt(0) === '/' ? '' : '/') + loc;
+        const hop = await fetchWww(abs, merged, page.resp.url || WWW_HOME);
+        merged = hop.cookie;
+        a['hop' + hops] = { url: String(abs).slice(0, 100), state: hop.state };
+        page = hop;
+        loc = String(hop.resp.headers.location || '');
+      }
+    } catch (e) {
+      a.err = String(e.message || e).slice(0, 140);
+    }
+
+    let b = { ok: false };
+    try {
+      let page = await fetchWww(WWW_PURCHASE, merged, WWW_HOME);
+      merged = page.cookie;
+      b = { state: page.state, ok: page.state.ok };
+      // 有些实例先发新 SessionId，再要第二次握手
+      if (!page.state.ok && cookieVal(page.cookie, 'ASP.NET_SessionId')) {
+        const again = await fetchWww(WWW_PURCHASE, merged, WWW_HOME);
+        merged = again.cookie;
+        b.retry = { state: again.state, ok: again.state.ok };
+        b.ok = again.state.ok;
+      }
+    } catch (e) {
+      b.err = String(e.message || e).slice(0, 140);
+    }
+
+    const ok = !!b.ok;
+    jar.keepAt = Date.now();
+    jar.keepOk = ok;
+    if (ok) {
+      jarApplyCookie(merged, 'renew-ok');
+      jar.wwwAt = Date.now();
+      jar.wwwOk = true;
+      jar.renewCount += 1;
+      jar.lastErr = '';
+    } else {
+      jar.wwwOk = false;
+      jar.lastErr = a.err || b.err || '入库会话重建失败，需要重新登录';
+      jarApplyCookie(merged, 'renew-fail');
+    }
+    jarLog({
+      kind: 'www',
+      mode: 'rebuild',
+      ok,
+      probe,
+      a,
+      b,
+      ms: Date.now() - started,
+      changed: merged !== String(jar.cookie || ''),
     });
-  } catch (e) {
-    const msg = String((e && e.message) || e);
-    console.log('[gw] ' + method + ' ' + target + ' → ' + msg);
-    sendJson(res, 200, { e: msg, ms: Date.now() - t0 });
+    return { ok, mode: 'rebuild', cookie: merged, probe, a, b };
+  })();
+
+  try {
+    return await wwwEnsurePromise;
+  } finally {
+    wwwEnsurePromise = null;
   }
 }
+
+// 登录态（api 域）探测：复刻 verifyErpCookie
+async function verifyApiCookie() {
+  if (!jarUsable()) return { ok: false, reason: 'no-session' };
+  const ids = cookieIds(jar.cookie);
+  const coid = ids.coid;
+  const url =
+    'https://apiweb.erp321.com/webapi/ItemApi/ItemSku/GetPageListV2?__from=web_component' +
+    '&owner_co_id=' + encodeURIComponent(coid) + '&authorize_co_id=' + encodeURIComponent(coid);
+  const payload = {
+    ip: '',
+    uid: ids.uid || coid,
+    coid,
+    page: { currentPage: 1, pageSize: 1, pageAction: 1 },
+    data: { sku_type: 1, queryFlds: ['sku_id'], orderBy: '', enabled: '1', c_id: '', name: '', i_id: '', remark: '', sku_id: '' },
+  };
+  const h = {
+    accept: 'application/json',
+    'content-type': 'application/json; charset=utf-8',
+    'u_sso_token': jar.sso || cookieVal(jar.cookie, 'u_sso_token') || '',
+    referer: 'https://src.erp321.com/',
+    origin: 'https://src.erp321.com',
+    'user-agent': UA_MOBILE,
+    cookie: jar.cookie,
+    'gwfp': 'jst-quicksync-tool',
+  };
+  try {
+    const r = await upstream('POST', url, h, Buffer.from(JSON.stringify(payload), 'utf8'), 20000);
+    jarApplyCookie(cookieMerge(jar.cookie, r.setCookies), 'probe-api');
+    jar.apiAt = Date.now();
+    if (r.status === 401 || r.status === 403 || /token失效|登录失效|未登录|请登录|无效/.test(r.text)) {
+      jar.apiOk = false;
+      jar.lastErr = '登录态无效或已过期';
+      jarLog({ kind: 'api', ok: false, status: r.status, why: 'not-login' });
+      return { ok: false, error: '登录态无效或已过期' };
+    }
+    let j = null;
+    try {
+      j = JSON.parse(r.text);
+    } catch (e) {
+      j = null;
+    }
+    if (!j) {
+      jar.apiOk = false;
+      jarLog({ kind: 'api', ok: false, status: r.status, why: 'bad-json' });
+      return { ok: false, error: '校验响应异常 HTTP ' + r.status };
+    }
+    const code = j.code !== undefined ? j.code : j.Code;
+    const ok = code === 0 || code === 200 || code === '0';
+    jar.apiOk = ok;
+    if (!ok) jar.lastErr = String(j.msg || j.message || '业务码 ' + code);
+    jarLog({ kind: 'api', ok, code, status: r.status, ms: r.ms });
+    return { ok, code, msg: j.msg || '' };
+  } catch (e) {
+    jar.apiAt = Date.now();
+    jar.apiOk = null;
+    jarLog({ kind: 'api', ok: false, err: String(e.message || e).slice(0, 140) });
+    return { ok: false, error: String(e.message || e) };
+  }
+}
+
+// ───────────────────────── 定时任务 ─────────────────────────
+let keepTimer = null;
+let apiTimer = null;
+
+function startTimers() {
+  if (keepTimer) clearInterval(keepTimer);
+  if (apiTimer) clearInterval(apiTimer);
+  keepTimer = setInterval(() => {
+    ensureWww(true).catch((e) => log('keepalive err', e.message));
+  }, KEEP_MS);
+  apiTimer = setInterval(() => {
+    verifyApiCookie().catch(() => {});
+  }, APIPROBE_MS);
+  keepTimer.unref();
+  apiTimer.unref();
+  log('timers started: keepalive %ds, api-probe %ds', KEEP_MS / 1000, APIPROBE_MS / 1000);
+}
+
+// ───────────────────────── 限流 ─────────────────────────
+const rl = new Map();
+function rateLimited(ip) {
+  const now = Date.now();
+  let e = rl.get(ip);
+  if (!e) {
+    e = { n: 0, t: now };
+    rl.set(ip, e);
+  }
+  if (now - e.t > 60000) {
+    e.n = 0;
+    e.t = now;
+  }
+  e.n += 1;
+  if (rl.size > 4000) rl.clear();
+  return e.n > RL_MAX;
+}
+
+// ───────────────────────── 访问口令门 ─────────────────────────
+function gateOk(req, res, url) {
+  if (!GATE_KEY) return true;
+  const c = reqCookies(req);
+  if (c.jst_gate === GATE_KEY) return true;
+  const q = parseQuery(url);
+  if (q.k === GATE_KEY) {
+    res.setHeader('set-cookie', 'jst_gate=' + GATE_KEY + '; Path=/; Max-Age=15552000; SameSite=Lax');
+    return true;
+  }
+  return false;
+}
+
+// ───────────────────────── 状态 ─────────────────────────
+function stateView() {
+  const ids = cookieIds(jar.cookie);
+  return {
+    loggedIn: jarUsable(),
+    coid: jar.coid || ids.coid || '',
+    uid: jar.uid || ids.uid || '',
+    account: jar.account || '',
+    loginAt: jar.loginAt || 0,
+    cookieKeys: cookieKeys(jar.cookie),
+    cookieLen: String(jar.cookie).length,
+    wwwOk: jar.wwwOk,
+    wwwAt: jar.wwwAt,
+    keepAt: jar.keepAt,
+    keepOk: jar.keepOk,
+    renewCount: jar.renewCount,
+    apiOk: jar.apiOk,
+    apiAt: jar.apiAt,
+    lastErr: jar.lastErr,
+    serverTime: Date.now(),
+  };
+}
+
+// ───────────────────────── 静态文件 ─────────────────────────
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.txt': 'text/plain; charset=utf-8',
+};
 
 function serveStatic(req, res, pathname) {
-  let rel;
-  try {
-    rel = decodeURIComponent(pathname);
-  } catch (e) {
-    rel = pathname;
-  }
+  let rel = decodeURIComponent(pathname);
   if (rel === '/' || rel === '') rel = '/index.html';
-  const abs = path.join(ROOT, path.normalize(rel).replace(/^([/\\])+/, ''));
-  if (abs !== ROOT && abs.indexOf(ROOT + path.sep) !== 0) {
-    res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' });
+  const abs = path.normalize(path.join(ROOT, rel));
+  if (!abs.startsWith(path.normalize(ROOT + path.sep))) {
+    res.writeHead(403);
     res.end('403');
     return;
   }
@@ -278,62 +631,295 @@ function serveStatic(req, res, pathname) {
       return;
     }
     const ext = path.extname(abs).toLowerCase();
-    const type = MIME[ext] || 'application/octet-stream';
     const isHtml = ext === '.html';
     res.writeHead(200, {
-      'content-type': type,
+      'content-type': MIME[ext] || 'application/octet-stream',
       'content-length': st.size,
       'cache-control': isHtml ? 'no-cache, no-store, must-revalidate' : 'public, max-age=300',
       'x-content-type-options': 'nosniff',
     });
-    if (req.method === 'HEAD') {
-      res.end();
-      return;
-    }
-    const stream = fs.createReadStream(abs);
-    stream.on('error', () => { try { res.destroy(); } catch (e) { /* ignore */ } });
-    stream.pipe(res);
+    fs.createReadStream(abs).pipe(res);
   });
 }
 
-const server = http.createServer((req, res) => {
-  let pathname;
-  try {
-    pathname = new URL(req.url, 'http://localhost').pathname;
-  } catch (e) {
-    pathname = '/';
-  }
+// ───────────────────────── 主服务 ─────────────────────────
+const server = http.createServer(async (req, res) => {
+  const url = req.url || '/';
+  const pathname = url.split('?')[0];
+  const ip = String(req.headers['x-forwarded-for'] || req.headers['x-real-ip'] || req.socket.remoteAddress || '')
+    .split(',')[0]
+    .trim();
 
-  if (pathname === '/healthz') {
-    sendJson(res, 200, { ok: true, up: Math.round(process.uptime()), node: process.version });
-    return;
-  }
-  if (pathname === '/gw' || pathname === '/gw/') {
-    if (req.method !== 'POST') {
-      sendJson(res, 405, { e: '只接受 POST' });
+  try {
+    if (pathname === '/healthz') {
+      sendJson(res, 200, {
+        ok: true,
+        up: Math.round(process.uptime()),
+        node: process.version,
+        loggedIn: jarUsable(),
+        gate: !!GATE_KEY,
+      });
       return;
     }
-    handleGw(req, res);
-    return;
+
+    if (pathname.startsWith('/api/')) {
+      if (!gateOk(req, res, url)) {
+        sendJson(res, 401, { ok: false, error: '需要访问口令：在网址后面加 ?k=口令' });
+        return;
+      }
+      await handleApi(req, res, pathname, url);
+      return;
+    }
+
+    if (pathname === '/gw') {
+      if (!gateOk(req, res, url)) {
+        sendJson(res, 403, { e: '需要访问口令' });
+        return;
+      }
+      if (rateLimited(ip)) {
+        sendJson(res, 429, { e: '请求过于频繁，请稍后再试' });
+        return;
+      }
+      await handleGw(req, res);
+      return;
+    }
+
+    if (!gateOk(req, res, url)) {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+      res.end(
+        '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
+          '<body style="font:16px/1.6 -apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;padding:40px;color:#1c1c1e">' +
+          '<h3 style="font-weight:600">需要访问口令</h3>' +
+          '<p style="color:#6e6e73">请在网址后面加上 <code>?k=你的口令</code>，例如 <code>/jst/?k=XXXX</code>。' +
+          '验证一次后会记住 180 天。</p></body>'
+      );
+      return;
+    }
+
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      res.writeHead(405);
+      res.end('405');
+      return;
+    }
+    serveStatic(req, res, pathname);
+  } catch (e) {
+    log('handler error', e && e.stack ? e.stack : e);
+    try {
+      sendJson(res, 500, { ok: false, error: String((e && e.message) || e) });
+    } catch (e2) {
+      /* ignore */
+    }
   }
-  if (req.method !== 'GET' && req.method !== 'HEAD') {
-    res.writeHead(405, { 'content-type': 'text/plain; charset=utf-8' });
-    res.end('405');
-    return;
-  }
-  serveStatic(req, res, pathname);
 });
 
-server.keepAliveTimeout = 65000;
-server.headersTimeout = 70000;
+// ───────────────────────── /gw ─────────────────────────
+async function handleGw(req, res) {
+  if (req.method !== 'POST') {
+    sendJson(res, 405, { e: '只接受 POST' });
+    return;
+  }
+  let payload;
+  try {
+    const buf = await readBody(req);
+    payload = JSON.parse(buf.toString('utf8') || '{}');
+  } catch (e) {
+    sendJson(res, 400, { e: '请求体不是合法 JSON' });
+    return;
+  }
+  const target = String(payload.u || '');
+  if (!hostAllowed(target)) {
+    sendJson(res, 403, { e: '目标域名不在白名单：' + target });
+    return;
+  }
+  const method = String(payload.m || 'GET').toUpperCase();
+  const srcH = payload.h && typeof payload.h === 'object' ? payload.h : {};
+  const bodyStr = payload.b == null ? '' : String(payload.b);
+
+  const h = {};
+  for (const k of Object.keys(srcH)) {
+    const lk = k.toLowerCase();
+    if (DROP_REQ.has(lk)) continue;
+    const v = srcH[k];
+    if (v == null) continue;
+    h[lk] = String(v);
+  }
+  if (!h['user-agent']) h['user-agent'] = UA_MOBILE;
+
+  // ★ 服务端会话优先：用 jar 覆盖浏览器带来的 cookie 与 u_sso_token
+  const isLoginCall = LOGIN_PATH_HINT.test(target);
+  if (!isLoginCall && !srcH['x-jst-nocookie'] && jarUsable()) {
+    h.cookie = jar.cookie;
+    const sso = jar.sso || cookieVal(jar.cookie, 'u_sso_token');
+    if (sso) h.u_sso_token = sso;
+  }
+
+  const bodyBuf = bodyStr ? Buffer.from(bodyStr, 'utf8') : null;
+  if (bodyBuf) h['content-length'] = String(bodyBuf.length);
+
+  let r;
+  try {
+    r = await upstream(method, target, h, bodyBuf, UP_TIMEOUT);
+  } catch (e) {
+    sendJson(res, 200, { e: '上游请求失败：' + String((e && e.message) || e), u: target });
+    return;
+  }
+
+  // 吸收 Set-Cookie 进 jar
+  if (r.setCookies && r.setCookies.length) {
+    const before = jar.cookie;
+    jarApplyCookie(cookieMerge(jar.cookie, r.setCookies), 'gw:' + new URL(target).hostname);
+    if (before !== jar.cookie && /erp321\.com/i.test(target)) {
+      // 只有登录成功才会一次性塞进 u_sso_token
+      if (!jar.loginAt && cookieVal(jar.cookie, 'u_sso_token')) jar.loginAt = Date.now();
+    }
+  }
+  if (/purchasein\.aspx/i.test(target) && r.status === 200 && !r.headers.location) {
+    const st = wwwPageState(r);
+    if (st.ok) {
+      jar.wwwAt = Date.now();
+      jar.wwwOk = true;
+    }
+  }
+
+  const outH = {};
+  for (const k of Object.keys(r.headers)) {
+    if (DROP_RES.has(k.toLowerCase())) continue;
+    const v = r.headers[k];
+    outH[k] = Array.isArray(v) ? v.join(', ') : String(v);
+  }
+  sendJson(res, 200, {
+    s: r.status,
+    h: outH,
+    b: r.text,
+    n: r.buf.length,
+    ms: r.ms,
+    jar: jarUsable() ? { coid: jar.coid, keys: cookieKeys(jar.cookie).length } : null,
+  });
+}
+
+// ───────────────────────── /api/* ─────────────────────────
+async function handleApi(req, res, pathname, url) {
+  if (pathname === '/api/state' && req.method === 'GET') {
+    sendJson(res, 200, Object.assign({ ok: true }, stateView()));
+    return;
+  }
+
+  if (pathname === '/api/log' && req.method === 'GET') {
+    sendJson(res, 200, { ok: true, log: jar.log.slice(-60).reverse(), state: stateView() });
+    return;
+  }
+
+  // 导入浏览器里已经登录好的 cookie
+  if (pathname === '/api/session' && req.method === 'POST') {
+    let p;
+    try {
+      p = JSON.parse((await readBody(req)).toString('utf8') || '{}');
+    } catch (e) {
+      sendJson(res, 400, { ok: false, error: '请求体不是合法 JSON' });
+      return;
+    }
+    const cookie = String(p.cookie || '').trim();
+    if (!cookie) {
+      sendJson(res, 400, { ok: false, error: '缺少 cookie' });
+      return;
+    }
+    const ids = cookieIds(cookie);
+    if (!ids.coid) {
+      sendJson(res, 400, { ok: false, error: 'Cookie 里缺少 u_co_id' });
+      return;
+    }
+    jar.cookie = cookie;
+    jar.coid = ids.coid;
+    jar.uid = ids.uid || '';
+    jar.account = cookieAccount(cookie) || jar.account;
+    jar.sso = cookieVal(cookie, 'u_sso_token') || jar.sso;
+    jar.loginAt = Date.now();
+    jar.wwwAt = 0;
+    jar.wwwOk = null;
+    jar.keepOk = null;
+    jar.apiOk = null;
+    jar.renewCount = 0;
+    jar.lastErr = '';
+    jarTouch();
+    jarSaveNow();
+    jarLog({ kind: 'import', ok: true, coid: jar.coid, keys: cookieKeys(cookie).length });
+    const w = await ensureWww(true).catch((e) => ({ ok: false, error: e.message }));
+    const v = await verifyApiCookie().catch(() => ({ ok: false }));
+    jarSaveNow();
+    sendJson(res, 200, { ok: true, state: stateView(), www: { ok: !!w.ok }, api: { ok: !!v.ok } });
+    return;
+  }
+
+  if (pathname === '/api/session' && req.method === 'DELETE') {
+    jar.cookie = '';
+    jar.sso = '';
+    jar.coid = '';
+    jar.uid = '';
+    jar.account = '';
+    jar.loginAt = 0;
+    jar.wwwAt = 0;
+    jar.wwwOk = null;
+    jar.keepAt = 0;
+    jar.keepOk = null;
+    jar.apiOk = null;
+    jar.apiAt = 0;
+    jar.renewCount = 0;
+    jar.lastErr = '';
+    jar.log = [];
+    jarTouch();
+    jarSaveNow();
+    sendJson(res, 200, { ok: true });
+    return;
+  }
+
+  if (pathname === '/api/renew' && req.method === 'POST') {
+    const q = parseQuery(url);
+    if (q.drop === 'www') {
+      // 强制重建：先丢掉可能已经失效的 ASP.NET_SessionId，再走完整重建流程
+      jar.cookie = cookieRemove(jar.cookie, 'ASP.NET_SessionId');
+      jar.wwwAt = 0;
+      jar.wwwOk = null;
+      jarTouch();
+      jarLog({ kind: 'force-rebuild', ok: true, keys: cookieKeys(jar.cookie).length });
+    }
+    const w = await ensureWww(true, q.rebuild === '1').catch((e) => ({ ok: false, error: e.message }));
+    const v = await verifyApiCookie().catch((e) => ({ ok: false, error: e.message }));
+    jarSaveNow();
+    sendJson(res, 200, { ok: !!w.ok, www: w, api: v, state: stateView() });
+    return;
+  }
+
+  if (pathname === '/api/probe' && req.method === 'GET') {
+    const v = await verifyApiCookie().catch((e) => ({ ok: false, error: e.message }));
+    sendJson(res, 200, { ok: !!v.ok, api: v, state: stateView() });
+    return;
+  }
+
+  sendJson(res, 404, { ok: false, error: 'unknown api' });
+}
+
+// ───────────────────────── 启动 ─────────────────────────
+fs.mkdirSync(DATA, { recursive: true, mode: 0o700 });
+jarLoad();
+startTimers();
+if (jarUsable()) {
+  setTimeout(() => {
+    ensureWww(true).catch(() => {});
+  }, 1500);
+}
 
 server.listen(PORT, BIND, () => {
-  console.log('jst-web listening on http://' + BIND + ':' + PORT + '  root=' + ROOT);
+  log('jst-web v2 listening on http://%s:%d  root=%s  data=%s  gate=%s',
+    BIND, PORT, ROOT, DATA, GATE_KEY ? 'on' : 'off');
 });
 
-process.on('uncaughtException', (e) => {
-  console.log('[uncaught] ' + ((e && e.stack) || e));
+process.on('uncaughtException', (e) => log('uncaught', e && e.stack ? e.stack : e));
+process.on('unhandledRejection', (e) => log('unhandled', e && e.stack ? e.stack : e));
+process.on('SIGTERM', () => {
+  jarSaveNow();
+  process.exit(0);
 });
-process.on('unhandledRejection', (e) => {
-  console.log('[unhandled] ' + ((e && e.stack) || e));
+process.on('SIGINT', () => {
+  jarSaveNow();
+  process.exit(0);
 });
