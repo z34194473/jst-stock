@@ -127,9 +127,7 @@ html,
 body {
   margin: 0;
   padding: 0;
-  height: 100%;
-  overflow: hidden;                  /* 只让 #main 滚动，去掉整页橡皮筋 */
-  overscroll-behavior: none;
+  min-height: 100%;
 }
 
 body {
@@ -196,7 +194,7 @@ textarea {
 
 /* ══════════════════ 应用外壳 ══════════════════ */
 #app {
-  height: 100%;
+  min-height: 100vh;
   max-width: 600px;
   margin: 0 auto;
   display: flex;
@@ -205,9 +203,11 @@ textarea {
   position: relative;
 }
 
-/* ══════════════════ 顶部导航栏（毛玻璃） ══════════════════ */
+/* ══════════════════ 顶部导航栏（毛玻璃，滚动时吸顶） ══════════════════ */
 .app-header {
   flex-shrink: 0;
+  position: sticky;
+  top: 0;
   padding-top: var(--safe-t);
   padding-left: var(--safe-l);
   padding-right: var(--safe-r);
@@ -271,13 +271,9 @@ textarea {
   white-space: nowrap;
 }
 
-/* ══════════════════ 主滚动区 ══════════════════ */
+/* ══════════════════ 主区（整页原生滚动，键盘弹出时输入框自动上移） ══════════════════ */
 #main {
   flex: 1 1 auto;
-  overflow-y: auto;
-  overflow-x: hidden;
-  -webkit-overflow-scrolling: touch;
-  overscroll-behavior-y: contain;
   padding: 0 16px calc(var(--tab-h) + var(--safe-b) + 28px);
 }
 
