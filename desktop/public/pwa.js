@@ -17,7 +17,26 @@
   })();
 
   var K_DEV = 'jstk.s:local-device';
+  var K_RELOGIN = 'jstk.needRelogin';
   var MANAGED = 'u_sso_token=managed';
+
+  function lsDel(k) {
+    try {
+      localStorage.removeItem(k);
+    } catch (e) {}
+  }
+
+  // 云端会话失效时，占位会话必须撤掉，否则界面以为自己已登录、永远到不了登录页
+  function dropPlaceholder(reason) {
+    var dev = readDev();
+    if (!dev || dev.type !== 'server') return false;
+    lsDel(K_DEV);
+    try {
+      sessionStorage.setItem(K_RELOGIN, reason || '1');
+    } catch (e) {}
+    location.reload();
+    return true;
+  }
 
   function ls(k) {
     try {
@@ -72,10 +91,14 @@
     lastHad = true;
     if (pushed === dev.cookie) return;
     pushed = dev.cookie;
-    api('api/session', { method: 'POST', body: { cookie: dev.cookie } })
+    api('api/session', { method: 'POST', body: { cookie: dev.cookie, sso: ls('jstk.sso:tok') || '' } })
       .then(function (j) {
         if (j && j.ok) {
           window.__jstServer = j.state;
+          if (j.api && j.api.ok === false) {
+            console.warn('[jst] 会话已交给服务端，但上游校验未通过：' + ((j.state && j.state.lastErr) || ''));
+            return;
+          }
           console.log('[jst] 服务端已接管会话，coid=' + (j.state && j.state.coid) +
                       ' www=' + (j.www && j.www.ok) + ' api=' + (j.api && j.api.ok));
         } else {
@@ -94,6 +117,11 @@
         if (!st || !st.ok) return;
         window.__jstServer = st;
         var dev = readDev();
+        if (!st.loggedIn && dev && dev.type === 'server') {
+          // 云端 ck 过期 → 撤掉占位会话，回到登录页让用户用验证码重新登录
+          dropPlaceholder(st.lastErr || '云端会话已失效');
+          return;
+        }
         if (st.loggedIn && !dev) {
           // 服务器有会话、本机没有 → 用占位会话让界面放行，真实 cookie 由 /gw 注入
           lsSet(
@@ -128,6 +156,75 @@
     }
     pushIfReal();
   }, 3000);
+
+  // 云端会话健康轮询：一旦过期就把占位会话撤掉，让界面回到登录页
+  function checkServer() {
+    api('api/state')
+      .then(function (st) {
+        if (!st || !st.ok) return;
+        window.__jstServer = st;
+        if (!st.loggedIn) {
+          dropPlaceholder(st.lastErr || '云端会话已失效');
+          return;
+        }
+        // 云端恢复了、本机没会话 → 重新用占位会话放行
+        if (!readDev()) {
+          bootstrap();
+        }
+      })
+      .catch(function () {});
+  }
+  setInterval(checkServer, 15000);
+
+  // 失效提示条：登录页顶部一条可关闭的说明
+  function reloginBanner() {
+    var why = null;
+    try {
+      why = sessionStorage.getItem(K_RELOGIN);
+      if (why) sessionStorage.removeItem(K_RELOGIN);
+    } catch (e) {}
+    if (!why) return;
+    var bar = document.createElement('div');
+    bar.id = 'jst-relogin-bar';
+    bar.setAttribute(
+      'style',
+      'position:fixed;left:50%;transform:translateX(-50%);top:calc(8px + env(safe-area-inset-top));z-index:9999;' +
+        'max-width:min(92vw,560px);display:flex;gap:10px;align-items:flex-start;padding:12px 14px;' +
+        'border-radius:14px;background:rgba(255,255,255,.86);backdrop-filter:blur(24px) saturate(180%);' +
+        '-webkit-backdrop-filter:blur(24px) saturate(180%);border:.5px solid rgba(60,60,67,.13);' +
+        'box-shadow:0 12px 32px rgba(0,0,0,.14);font:13px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;color:#1C1C1E'
+    );
+    bar.innerHTML =
+      '<div style="flex:1"><b style="font-weight:600">云端登录已过期</b><br>' +
+      '<span style="color:#6E6E73">去「设置 → 账号」用手机号验证码重新登录一次，新 cookie 会自动同步到服务器，其他设备也会跟着恢复。</span></div>' +
+      '<button type="button" data-go="1" style="flex:none;border:0;background:#FF9500;color:#fff;font:600 13px/1 -apple-system;padding:8px 12px;border-radius:10px;cursor:pointer">去登录</button>' +
+      '<button type="button" data-x="1" style="flex:none;border:0;background:transparent;color:#8E8E93;font:600 13px/1 -apple-system;padding:8px 2px;cursor:pointer">×</button>';
+    bar.querySelector('[data-x]').addEventListener('click', function () {
+      bar.remove();
+    });
+    bar.querySelector('[data-go]').addEventListener('click', function () {
+      bar.remove();
+      try {
+        if (typeof window.switchTab === 'function') window.switchTab('settings');
+        setTimeout(function () {
+          var card = document.getElementById('personal-card');
+          var main = document.getElementById('main');
+          if (card && main) main.scrollTop = card.offsetTop - 120;
+        }, 120);
+      } catch (e) {}
+    });
+    document.body.appendChild(bar);
+    setTimeout(function () {
+      if (bar.parentNode) bar.remove();
+    }, 20000);
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', function () {
+      setTimeout(reloginBanner, 600);
+    });
+  } else {
+    setTimeout(reloginBanner, 600);
+  }
 
   // Service Worker：HTTP 下浏览器会直接拒绝，这里先判断协议
   if ('serviceWorker' in navigator) {
