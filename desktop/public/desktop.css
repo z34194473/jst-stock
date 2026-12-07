@@ -1,0 +1,427 @@
+/* 聚水潭库存 · 桌面网页版 —— 布局层
+ * ------------------------------------------------------------------
+ * 只覆盖布局与密度，不碰任何配色语义：
+ *   · 底部悬浮胶囊 Tab  → 左侧固定侧边栏（232px）
+ *   · 600px 手机竖屏宽度 → 1160px 内容区，居中
+ *   · 触控尺寸（44–50pt）→ 桌面尺寸（36–42px），信息密度提升
+ *   · 补上桌面才有的交互反馈：hover / focus-visible / 精细滚动条
+ * 全部规则包在 @media (min-width: 900px) 里，窄窗口自动退回 app.css 的手机布局。
+ * ------------------------------------------------------------------ */
+
+@media (min-width: 900px) {
+
+  :root {
+    --side-w: 232px;
+    --content-w: 1160px;
+    --nav-h: 52px;
+    --r-xl: 16px;
+    --r-lg: 14px;
+    --r-md: 11px;
+    --hover: rgba(120, 120, 128, .07);
+    --hover-strong: rgba(120, 120, 128, .12);
+  }
+
+  /* ── 骨架：整页不滚，#main 自己滚 ───────────────────────── */
+  html,
+  body {
+    height: 100%;
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  #app {
+    max-width: none;
+    width: 100%;
+    height: 100vh;
+    min-height: 0;
+    padding-left: var(--side-w);
+    box-sizing: border-box;
+    flex-direction: column;
+  }
+
+  /* ── 顶栏：跨内容区吸顶，内容居中 ─────────────────────── */
+  .app-header {
+    height: var(--nav-h);
+    padding: 0;
+    border-bottom: .5px solid var(--line);
+    box-shadow: none;
+  }
+
+  .header-inner {
+    max-width: var(--content-w);
+    height: 100%;
+    margin: 0 auto;
+    padding: 0 32px;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .brand-mark {
+    width: 24px;
+    height: 24px;
+    border-radius: 7px;
+  }
+
+  .brand-mark svg {
+    width: 15px;
+    height: 15px;
+  }
+
+  .app-title {
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: -.2px;
+  }
+
+  .app-sub {
+    font-size: 12px;
+  }
+
+  .header-badge {
+    margin-left: auto;
+  }
+
+  /* ── 侧边栏：把悬浮胶囊整体改造成左侧导航 ─────────────── */
+  .tab-bar {
+    left: 0;
+    top: 0;
+    bottom: 0;
+    transform: none;
+    width: var(--side-w);
+    max-width: none;
+    height: 100vh;
+    box-sizing: border-box;
+    padding: 0 12px 14px;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
+    gap: 3px;
+    border-radius: 0;
+    border: none;
+    border-right: .5px solid var(--line);
+    box-shadow: none;
+    overflow: visible;
+  }
+
+  /* 原来放镜面扫光的 ::before，桌面版改成侧栏标题 */
+  .tab-bar::before {
+    content: '聚水潭库存';
+    position: static;
+    inset: auto;
+    display: block;
+    height: 52px;
+    line-height: 52px;
+    margin: 0 4px 6px;
+    padding: 0 8px;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: .3px;
+    color: var(--ink-3);
+    background: none;
+    text-transform: none;
+    pointer-events: none;
+  }
+
+  /* 侧栏底部版本信息 */
+  .tab-bar::after {
+    content: '桌面版 · 直连 erp321';
+    display: block;
+    margin: auto 8px 0;
+    padding-top: 12px;
+    border-top: .5px solid var(--line);
+    font-size: 11px;
+    line-height: 1.5;
+    color: var(--ink-4);
+    pointer-events: none;
+  }
+
+  .tab {
+    flex: 0 0 auto;
+    width: 100%;
+    height: 40px;
+    margin: 0;
+    padding: 0 10px;
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 11px;
+    border-radius: 10px;
+    box-sizing: border-box;
+    transition: background .12s ease, color .12s ease;
+  }
+
+  .tab:hover {
+    background: var(--hover);
+  }
+
+  .tab:active {
+    opacity: 1;
+  }
+
+  .tab-ico {
+    width: 20px;
+    height: 20px;
+    flex: 0 0 20px;
+  }
+
+  .tab-ico svg {
+    width: 19px;
+    height: 19px;
+    stroke-width: 1.7;
+  }
+
+  .tab.active .tab-ico svg {
+    stroke-width: 2.1;
+  }
+
+  .tab:active .tab-ico {
+    transform: none;
+  }
+
+  .tab.active .tab-ico {
+    animation: none;
+  }
+
+  .tab-label {
+    font-size: 13.5px;
+    font-weight: 500;
+    letter-spacing: -.1px;
+    line-height: 1;
+  }
+
+  .tab.active {
+    background: var(--glass-active);
+    color: var(--brand-deep);
+    font-weight: 600;
+  }
+
+  .tab.active .tab-label {
+    font-weight: 600;
+  }
+
+  /* ── 内容区 ───────────────────────────────────────────── */
+  #main {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 0;
+    scroll-behavior: smooth;
+    overscroll-behavior: contain;
+  }
+
+  .page {
+    max-width: var(--content-w);
+    margin: 0 auto;
+    padding: 22px 32px 80px;
+    box-sizing: border-box;
+  }
+
+  .page:first-of-type {
+    padding-top: 22px;
+  }
+
+  .page-head {
+    margin-bottom: 4px;
+  }
+
+  .page-title {
+    font-size: 26px;
+    font-weight: 700;
+    letter-spacing: -.5px;
+  }
+
+  /* ── 卡片：内容不透明，加细边与极浅投影（Apple 内容层做法） ── */
+  .card {
+    padding: 20px 22px;
+    margin-top: 16px;
+    border: .5px solid var(--line);
+    border-radius: var(--r-xl);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, .04);
+  }
+
+  /* ── 控件：桌面尺寸 ───────────────────────────────────── */
+  .field,
+  .search-input-wrap input,
+  .search-bar .mode-select,
+  .purchase-toolbar select.mode-select,
+  input[type="text"],
+  input[type="tel"],
+  input[type="password"],
+  input[type="number"],
+  select,
+  textarea {
+    font-size: 14px;
+    height: 40px;
+    border-radius: var(--r-md);
+  }
+
+  textarea {
+    height: auto;
+    min-height: 84px;
+    padding: 10px 12px;
+  }
+
+  .search-bar {
+    gap: 10px;
+  }
+
+  .btn-primary,
+  .btn-ghost {
+    height: 40px;
+    font-size: 14px;
+    font-weight: 600;
+    border-radius: var(--r-md);
+    transition: transform .1s ease, filter .12s ease, background .12s ease;
+  }
+
+  .btn-primary:hover {
+    filter: brightness(1.06);
+  }
+
+  .btn-ghost:hover {
+    background: var(--hover-strong);
+  }
+
+  .btn-primary:active,
+  .btn-ghost:active {
+    transform: scale(.99);
+  }
+
+  .btn-mini {
+    height: 30px;
+    font-size: 12.5px;
+    border-radius: 8px;
+  }
+
+  .btn-row {
+    gap: 10px;
+    margin-top: 12px;
+  }
+
+  /* ── 列表：桌面用 hover 反馈代替触控高亮 ───────────────── */
+  .hist-row,
+  .p-row,
+  .p-item,
+  .sku-row,
+  .goods-tab,
+  .tag-card-b,
+  .tag-card-c,
+  .opt-label,
+  .shop-chip {
+    transition: background .12s ease;
+  }
+
+  .hist-row:hover,
+  .p-row:hover,
+  .p-item:hover,
+  .sku-row:hover,
+  .tag-card-b:hover,
+  .tag-card-c:hover {
+    background: var(--hover);
+  }
+
+  .goods-tab:hover {
+    background: var(--hover-strong);
+  }
+
+  /* 侧栏式设置项：桌面更紧凑 */
+  .opt-label {
+    min-height: 46px;
+  }
+
+  .add-shop-row {
+    flex-wrap: wrap;
+  }
+
+  /* ── 图片放大层：桌面按视口给尺寸 ─────────────────────── */
+  .lb-img,
+  .lightbox img {
+    max-width: 78vw;
+    max-height: 78vh;
+  }
+
+  /* ── 键盘可达性 ───────────────────────────────────────── */
+  body:not(.using-mouse) .tab:focus-visible,
+  body:not(.using-mouse) button:focus-visible,
+  body:not(.using-mouse) select:focus-visible,
+  body:not(.using-mouse) a:focus-visible {
+    outline: 2px solid var(--brand);
+    outline-offset: 2px;
+  }
+
+  input:focus-visible,
+  textarea:focus-visible,
+  select:focus-visible {
+    outline: none;
+  }
+
+  /* ── 精细滚动条（只在 #main 上） ──────────────────────── */
+  #main::-webkit-scrollbar {
+    width: 11px;
+  }
+
+  #main::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  #main::-webkit-scrollbar-thumb {
+    background: rgba(120, 120, 128, .28);
+    border: 3px solid transparent;
+    background-clip: content-box;
+    border-radius: 8px;
+  }
+
+  #main::-webkit-scrollbar-thumb:hover {
+    background: rgba(120, 120, 128, .48);
+    background-clip: content-box;
+  }
+
+  /* 拖拽选择文本是桌面常态，别用触控的 user-select: none */
+  .tab,
+  .tab-label,
+  .app-title,
+  .page-title {
+    user-select: none;
+  }
+
+  .app-foot {
+    margin-top: 40px;
+    text-align: center;
+    font-size: 12px;
+    color: var(--ink-4);
+  }
+}
+
+/* 超宽屏：侧栏略宽，内容区不再无限拉伸 */
+@media (min-width: 1500px) {
+  :root {
+    --side-w: 260px;
+    --content-w: 1280px;
+  }
+}
+
+/* 打印/截图友好：去掉吸顶与阴影 */
+@media print {
+  html,
+  body {
+    overflow: visible;
+    height: auto;
+  }
+
+  #app {
+    padding-left: 0;
+  }
+
+  .tab-bar,
+  .app-header {
+    display: none;
+  }
+
+  #main {
+    overflow: visible;
+  }
+}
