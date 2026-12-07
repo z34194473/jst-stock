@@ -172,45 +172,125 @@
     return ({ name: '按货号', iid: '按款式编码', remark: '按备注', spuCode: '按商品编码', both: '四种同时' })[m] || m;
   }
 
-  // ---------- 规格展示：优先码段（米咖色 · 160码），无码回退 spec 首段/货号 ----------
-  function specMain(it) {
-    var s = String(it.spec || it.props || '');
-    var code = '';
-    var m = s.match(/(\d+(?:\.\d+)?)\s*码/);
-    if (m) code = m[1] + '码';
-    var seg = s.split(/[;；]/)[0].trim();
-    if (code) return seg ? (seg + ' · ' + code) : code;
-    return seg || it.skuCode || it.name || '规格';
+  // ---------- 规格解析：从 properties_value 拆出 颜色 / 码段 / 身高提示 ----------
+  // 线上真实写法（erp321 properties_value 原文）：
+  //   "粉紫色 ;100(建议身高90-100cm) "   ← 颜色;码段(身高提示)  —— 主流写法
+  //   "米咖色 · 160码"                   ← 颜色与码段挤在同一段
+  //   "灰色;90"                          ← 最简
+  //   "黑色;XL" / "均码"                 ← 字母码 / 均码
+  // 老实现只认 /(\d+)\s*码/：遇到 "100(建议身高90-100cm)" 抓不到码段，
+  //   specMain 于是只剩颜色，buildLowEx 退回字面量 '码段'，
+  //   缺货提示变成「黑白条码段 码段 码段---0」。这里改成逐段解析。
+  // ⚠ 顺序即优先级，四条硬约束（都用真实数据验证过）：
+  //   ① 段首数字必须先于「数字+cm」：否则 "100(建议身高90-100cm)" 会被尾部的
+  //      "100cm" 抢走，前半段 "100(建议身高90" 反被当成颜色。
+  //   ② 数字规则必须排除后面紧跟字母："2XL" 不能被读成 "2码"。
+  //   ③ "160码" 允许出现在段中：兼容 "米咖色 · 160码" 这种颜色码段同段写法。
+  //   ④ 字母码放最后兜底，避免 "黑色" 里的字母被误判。
+  var SIZE_TOKEN = [
+    /^(\d{1,3}(?:\.\d+)?)\s*码/,                                     // 160码（段首）
+    /^(\d{1,3}(?:\.\d+)?)(?![0-9A-Za-z])/,                           // 100 / 100(建议身高…)
+    /(\d{1,3}(?:\.\d+)?)\s*码/,                                      // 米咖色 · 160码
+    /(\d{1,3}(?:\.\d+)?)\s*(?:cm|CM|厘米|公分)/,                      // 100cm / 100厘米
+    /(?:^|[^0-9.])(\d{1,3}(?:\.\d+)?)(?![0-9A-Za-z])/,                // 段中独立数字
+    /(?:^|[^A-Za-z])((?:[2-6]XL)|(?:X{0,3}[SML])|均码|通码|单码|F码)(?![A-Za-z])/i, // XL / XXL / 2XL / 均码
+    /^((?:[2-6]XL)|(?:X{0,3}[SML])|F|均码|通码|单码|F码)$/i,           // 整段就是一个码（含单字母 F）
+  ];
+  var SIZE_UNIT = /^\s*(?:码|码数|cm|CM|厘米|公分|#)/;
+  function findSizeToken(seg) {
+    for (var i = 0; i < SIZE_TOKEN.length; i++) {
+      var m = seg.match(SIZE_TOKEN[i]);
+      if (!m) continue;
+      var tok = String(m[1]);
+      var at = seg.indexOf(tok, m.index);
+      if (at < 0) at = m.index;
+      return { code: tok, at: at, len: tok.length, order: i };
+    }
+    return null;
   }
-  // 低库存预警示例：同颜色+同库存的码段合并一行（灰色90 100 110---0），全部展开
+  function cleanSeg(s) {
+    return String(s || '')
+      .replace(/^[\s·•\-—_:：,，、|]+/, '')
+      .replace(/[\s·•\-—_:：,，、|]+$/, '')
+      .trim();
+  }
+  function isHintSeg(s) { return /^[（(]/.test(String(s || '').trim()); }
+  function parseSpec(it) {
+    var raw = String(it.spec || it.props || '').trim();
+    var out = { color: '', code: '', hint: '', extra: '' };
+    if (!raw) return out;
+    var segs = raw.split(/[;；|]/).map(function (x) { return x.trim(); })
+      .filter(function (x) { return x; });
+    if (!segs.length) segs = [raw];
+    segs.forEach(function (seg) {
+      var t = findSizeToken(seg);
+      if (t) {
+        if (!out.code) {
+          out.code = t.code;
+          var after = cleanSeg(seg.slice(t.at + t.len).replace(SIZE_UNIT, ''));
+          var before = cleanSeg(seg.slice(0, t.at));
+          if (isHintSeg(after)) out.hint = after.replace(/^[（(]|[）)]$/g, '').trim();
+          var rest = cleanSeg(before + ' ' + after);
+          if (rest && !isHintSeg(rest) && !out.color) out.color = rest;
+        } else if (!out.extra) {
+          out.extra = cleanSeg(seg);
+        }
+        return;
+      }
+      if (!out.color) { out.color = cleanSeg(seg); return; }
+      if (!out.extra) out.extra = cleanSeg(seg);
+    });
+    return out;
+  }
+  // 主标题用：纯数字码补「码」字，其余原样（100 → 100码，2XL → 2XL，均码 → 均码）
+  function codeLabel(code) {
+    if (!code) return '';
+    return /^\d+(?:\.\d+)?$/.test(code) ? (code + '码') : code;
+  }
+  function specMain(it) {
+    var p = parseSpec(it);
+    if (p.color && p.code) return p.color + ' · ' + codeLabel(p.code);
+    if (p.code) return codeLabel(p.code);
+    if (p.color) return p.color;
+    return String(it.skuCode || it.name || '规格');
+  }
+  // 低库存预警示例：同颜色 + 同库存的码段合并一行（黑白条100 110 120---0），全部展开
   function buildLowEx(lowItems) {
     var groups = {};
     var order = [];
     lowItems.forEach(function (it) {
-      var s = String(it.spec || it.props || '');
-      var m = s.match(/(\d+(?:\.\d+)?)\s*码/);
-      var seg = s.split(/[;；]/)[0].trim();
-      var color = seg || '规格';
-      var code = m ? m[1] : (String(it.skuCode || '码段').split(/[;；]/)[0]);
+      var p = parseSpec(it);
+      var color = p.color || '规格';
       var stock = it.stock || 0;
       var gk = color + '|' + stock;
       if (!groups[gk]) { groups[gk] = { color: color, stock: stock, codes: [] }; order.push(gk); }
-      groups[gk].codes.push({ code: code, num: m ? parseFloat(m[1]) : 0 });
+      if (p.code) groups[gk].codes.push(p.code);
     });
     var out = [];
     order.forEach(function (gk) {
       var g = groups[gk];
-      g.codes.sort(function (a, b) { return a.num - b.num; });
-      var codeStr = g.codes.map(function (c) { return c.code; }).join(' ');
+      var seen = {};
+      var uniq = [];
+      g.codes.forEach(function (c) { if (!seen[c]) { seen[c] = 1; uniq.push(c); } });
+      var nums = uniq.filter(function (c) { return /^\d/.test(c); });
+      var others = uniq.filter(function (c) { return !/^\d/.test(c); });
+      nums.sort(function (a, b) { return parseFloat(a) - parseFloat(b); });
+      var codeStr = nums.concat(others).join(' ');
       out.push(g.color + codeStr + '---' + g.stock);
     });
     return out;
   }
-  // 品分组键：skuCode 的货号主体（数字，含 -N 后缀视为不同品：600293 / 600293-1）
+  // 品分组键：优先 skuCode 的货号主体（含 -N 后缀视为不同品：600293 / 600293-1）；
+  // 很多店铺不返回 sku_code，此时退回 i_id 尾部的数字（M-800200 → 800200），
+  // 再退回商品名前 24 字 —— 否则同款会被商品名截断成互不相认的多个「品」。
   function goodsKeyOf(it) {
     var c = String(it.skuCode || '').trim();
     var m = c.match(/^\d+(?:-\d+)?/);
     if (m) return m[0];
+    var iid = String(it.i_id || '').trim();
+    var n = iid.match(/(\d+(?:-\d+)?)$/);
+    if (n) return n[1];
+    if (iid) return iid;
     return String(it.name || it.skuCode || '未命名').trim().slice(0, 24);
   }
   // 标签卡标题：优先数字货号，无货号时完整商品名（不截断）
@@ -218,6 +298,10 @@
     var c = String(it.skuCode || '').trim();
     var m = c.match(/^\d+(?:-\d+)?/);
     if (m) return m[0];
+    var iid = String(it.i_id || '').trim();
+    var n = iid.match(/(\d+(?:-\d+)?)$/);
+    if (n) return n[1];
+    if (iid) return iid;
     return String(it.name || it.skuCode || '未命名').trim();
   }
   function renderResult() {
