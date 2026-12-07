@@ -5,6 +5,10 @@
 
 线上：`http://120.46.86.217:7863/jst/?k=<GATE_KEY>`
 
+**口令语义**：不是一次性。首次带 `?k=` 访问后服务端种下 `jst_gate` cookie（`Path=/`、`Max-Age=15552000` 即 180 天、`SameSite=Lax`），
+之后同一个浏览器直接开 `http://120.46.86.217:7863/jst/` 就行，随便访问多少次。
+每个浏览器/每台设备各自种一份，互不影响；没有口令的人打不开。换浏览器、清 cookie、无痕模式都要重新带一次 `?k=`。
+
 ---
 
 ## 一、为什么必须有服务端反代
@@ -107,6 +111,25 @@ ok       = status === 200 && !loc && !notLogin && !empty
 - 跳过带 `x-jst-nocookie` 头的请求
 - 其余用 jar 覆盖 `cookie` 与 `u_sso_token` 头
 - 响应吸收 `Set-Cookie` 回写 jar，且**不把 `set-cookie` 暴露给浏览器**
+
+### 过期怎么办：手机上重新登录即可，ck 自动回到云端
+
+服务端把 `loggedIn` 判成 `jarUsable() && jar.apiOk !== false`——**结构完整不等于还有效**。
+任何一次真实请求发现上游说「未登录 / 过期 / 授权失败」（`looksDead()`），立刻把 `apiOk` 翻成 `false`，
+先自动尝试一次续期；续不上就保持 `expired`。
+
+`pwa.js` 每 15 秒问一次 `/api/state`，发现 `loggedIn:false` 而本机还是占位会话（`type:'server'`）时：
+
+1. 删掉占位会话，刷新 → 界面回到「未登录 · 请用手机号验证码登录」
+2. 顶部弹一条提示条，点「去登录」直接跳到设置页的登录卡片
+
+用户在手机上用手机号验证码登录成功后，`api-core.js` 会把真实 cookie 写进 `jstk.s:local-device`，
+`pwa.js` 3 秒内发现就 `POST /api/session` 交给服务端；服务端校验通过后接管，**其他设备刷新一下也跟着恢复**。
+
+注意 `api-core.js` 把 `u_sso_token` 单独存在 `jstk.sso:tok`，cookie 里可能没有，
+所以推送时一并带上 `sso`，服务端会把它合并回 cookie（实测 `cookieLen` 由 1569 补回 1618）。
+
+反过来，占位会话绝不会污染真实会话：`isRealCookie()` 要求长度 > 60、含 `u_co_id=`、且不含 `u_sso_token=managed`。
 
 ---
 
