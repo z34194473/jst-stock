@@ -155,14 +155,14 @@
       .catch(function () {});
   }
 
-  // 本机登录/退出都会被 app.js 写到 localStorage，轮询捕捉变化
+  // 本机登录会被 app.js 写到 localStorage，轮询捕捉变化
+  // 注意：本机「退出登录」**不再**顺手清云端会话 —— 云端会话是全设备共用的，
+  // 一台机器退出会把所有人都踢下线。要清就点设置页的「清除云端会话」。
   setInterval(function () {
     var dev = readDev();
     if (!dev && lastHad && pushed) {
-      // 用户主动退出了 → 同步清掉服务端会话
       pushed = null;
       lastHad = false;
-      api('api/session', { method: 'DELETE' }).catch(function () {});
       return;
     }
     pushIfReal();
@@ -280,6 +280,7 @@
       '<div class="add-shop-row" style="margin-top:10px;">' +
       '<button class="btn-mini btn-soft" id="srv-renew">立即续期</button>' +
       '<button class="btn-mini" id="srv-rebuild">强制重建入库会话</button>' +
+      '<button class="btn-mini" id="srv-clear">清除云端会话</button>' +
       '</div>' +
       '<div class="panel-note" id="srv-line3" style="margin-top:8px;"></div>';
     page.appendChild(card);
@@ -288,6 +289,13 @@
     });
     card.querySelector('#srv-rebuild').addEventListener('click', function () {
       doRenew('?drop=www&rebuild=1');
+    });
+    card.querySelector('#srv-clear').addEventListener('click', function () {
+      if (!confirm('清除服务器上保存的登录凭据？\n\n所有设备都会被要求重新用手机号验证码登录。')) return;
+      api('api/session', { method: 'DELETE' }).then(function () {
+        try { sessionStorage.setItem(K_RELOGIN, '1'); } catch (e) {}
+        location.reload();
+      }).catch(function () {});
     });
     return card;
   }
