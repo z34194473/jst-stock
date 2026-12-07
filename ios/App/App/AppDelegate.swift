@@ -1,10 +1,30 @@
 import UIKit
 import Capacitor
+import WebKit
 
 @UIApplicationMain
 class AppDelegate: UIResponder, UIApplicationDelegate {
 
     var window: UIWindow?
+
+    /// 是否已经锁死 WebView 缩放（只需成功一次）
+    private var zoomLocked = false
+
+    /// 关掉 WKWebView 的双指缩放与回弹缩放。
+    /// 页面里输入框聚焦时 iOS 会自动放大整个页面且缩不回去，
+    /// 这里从原生侧彻底封死，CSS 那层 16px 字号是第二道保险。
+    private func lockWebViewZoom() {
+        guard !zoomLocked else { return }
+        guard let bridge = window?.rootViewController as? CAPBridgeViewController,
+              let wv = bridge.webView else { return }
+        let sv = wv.scrollView
+        sv.pinchGestureRecognizer?.isEnabled = false
+        sv.bouncesZoom = false
+        sv.minimumZoomScale = 1.0
+        sv.maximumZoomScale = 1.0
+        sv.zoomScale = 1.0
+        zoomLocked = true
+    }
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         // Override point for customization after application launch.
@@ -27,6 +47,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
 
     func applicationDidBecomeActive(_ application: UIApplication) {
         // Restart any tasks that were paused (or not yet started) while the application was inactive. If the application was previously in the background, optionally refresh the user interface.
+        lockWebViewZoom()
     }
 
     func applicationWillTerminate(_ application: UIApplication) {
