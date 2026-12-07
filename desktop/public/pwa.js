@@ -18,7 +18,18 @@
 
   var K_DEV = 'jstk.s:local-device';
   var K_RELOGIN = 'jstk.needRelogin';
+  var K_GATE = 'jstk.gate';
   var MANAGED = 'u_sso_token=managed';
+
+  // 记住口令：iOS 主屏应用按「添加时的页面 URL」启动，可能不带 ?k=，
+  // 那时会落到口令页，口令页从这里读出来自动跳转
+  (function rememberGate() {
+    var m = /[?&]k=([^&#]+)/.exec(location.search || '');
+    if (!m) return;
+    try {
+      localStorage.setItem(K_GATE, decodeURIComponent(m[1]));
+    } catch (e) {}
+  })();
 
   function lsDel(k) {
     try {
