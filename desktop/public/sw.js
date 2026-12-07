@@ -3,7 +3,7 @@
  */
 'use strict';
 
-var VER = 'jst-shell-v4';
+var VER = 'jst-shell-v5';
 var SCOPE = self.registration ? self.registration.scope : '/';
 var SHELL = [
   './',
