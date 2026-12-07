@@ -252,6 +252,59 @@ function jarUsable() {
   return !!cookieIds(jar.cookie).coid;
 }
 
+// 结构完整 ≠ 上游还有效：apiOk === false 说明已被 erp321 判为未登录/过期
+function jarValid() {
+  return jarUsable() && jar.apiOk !== false;
+}
+
+// 判定上游响应是否在告诉我们「会话没了」
+const DEAD_BODY = /用户未登录|未登录|登录已过期|登录失效|请重新登录|login\.aspx|SessionId.{0,12}(?:丢失|为空|无效)/i;
+const DEAD_MSG = /未登录|登录.*(?:过期|失效)|重新登录|token.*(?:无效|过期|expired)|授权/i;
+
+function looksDead(r, target) {
+  try {
+    if (/erp321\.com/i.test(target) && r.status === 200) {
+      if (/purchasein\.aspx/i.test(target) && wwwPageState(r).notLogin) return 'www:notLogin';
+      if (/\/webapi\/|\/erp\/|apiweb|api\.erp321/i.test(target)) {
+        const txt = String(r.text || '');
+        if (DEAD_BODY.test(txt)) return 'api:body';
+        const j = JSON.parse(txt);
+        const code = Number(j.code != null ? j.code : j.Code);
+        if (code !== 0 && code !== 200 && !Number.isNaN(code)) {
+          const msg = String(j.msg || j.message || j.error || '');
+          if (DEAD_MSG.test(msg)) return 'api:code-' + code;
+        }
+      }
+    }
+    if (r.status === 302 && r.headers && /login/i.test(String(r.headers.location || ''))) return 'www:302-login';
+  } catch (e) {
+    /* 不是 JSON 或结构不符，忽略 */
+  }
+  return '';
+}
+
+let deadProbeAt = 0;
+function markDead(why) {
+  if (jar.apiOk === false && Date.now() - deadProbeAt < 60000) return;
+  jar.apiOk = false;
+  jar.apiAt = Date.now();
+  jar.lastErr = '云端会话已失效（' + why + '），需要重新登录';
+  jarLog({ kind: 'session-dead', why: why });
+  if (Date.now() - deadProbeAt < 60000) return;
+  deadProbeAt = Date.now();
+  // 失效不一定是真过期，先尝试一次续期；仍失败就保持 apiOk=false 让前端回到登录页
+  ensureWww(true)
+    .then(() => verifyApiCookie())
+    .then((v) => {
+      if (v && v.ok) {
+        jar.apiOk = true;
+        jar.lastErr = '';
+        jarLog({ kind: 'session-revived', via: 'auto' });
+      }
+    })
+    .catch(() => {});
+}
+
 function jarApplyCookie(cookie, why) {
   if (!cookie) return;
   const before = jar.cookie;
@@ -580,7 +633,9 @@ function gateOk(req, res, url) {
 function stateView() {
   const ids = cookieIds(jar.cookie);
   return {
-    loggedIn: jarUsable(),
+    loggedIn: jarValid(),
+    hasCookie: jarUsable(),
+    expired: jarUsable() && jar.apiOk === false,
     coid: jar.coid || ids.coid || '',
     uid: jar.uid || ids.uid || '',
     account: jar.account || '',
@@ -781,6 +836,27 @@ async function handleGw(req, res) {
     }
   }
 
+  // 会话失效探测：任意一次真实请求发现「未登录/过期」，立刻把状态翻成 expired
+  if (!isLoginCall && !srcH['x-jst-nocookie'] && jarUsable()) {
+    const dead = looksDead(r, target);
+    if (dead) markDead(dead);
+    else if (jar.apiOk === false && /\/webapi\/|\/erp\/|apiweb|api\.erp321/i.test(target) && r.status === 200) {
+      // 之前判过期，这次业务成功 → 自动恢复
+      try {
+        const j = JSON.parse(String(r.text || ''));
+        const code = Number(j.code != null ? j.code : j.Code);
+        if (code === 0 || code === 200) {
+          jar.apiOk = true;
+          jar.apiAt = Date.now();
+          jar.lastErr = '';
+          jarLog({ kind: 'session-revived', via: 'gw' });
+        }
+      } catch (e) {
+        /* ignore */
+      }
+    }
+  }
+
   const outH = {};
   for (const k of Object.keys(r.headers)) {
     if (DROP_RES.has(k.toLowerCase())) continue;
@@ -832,7 +908,11 @@ async function handleApi(req, res, pathname, url) {
     jar.coid = ids.coid;
     jar.uid = ids.uid || '';
     jar.account = cookieAccount(cookie) || jar.account;
-    jar.sso = cookieVal(cookie, 'u_sso_token') || jar.sso;
+    jar.sso = String(p.sso || '').trim() || cookieVal(cookie, 'u_sso_token') || jar.sso;
+    if (jar.sso && !cookieVal(cookie, 'u_sso_token')) {
+      // api-core 把 u_sso_token 单独存在 jstk.sso:tok 里，cookie 里可能没有，补进去
+      jar.cookie = cookieMerge(cookie, ['u_sso_token=' + jar.sso]);
+    }
     jar.loginAt = Date.now();
     jar.wwwAt = 0;
     jar.wwwOk = null;
