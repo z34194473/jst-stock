@@ -1,138 +1,206 @@
-# 聚水潭库存 · 桌面网页版
+# 聚水潭库存 · 桌面网页版 / PWA
 
-同一套前端代码（`www/app.js`、`www/vendor/api-core.js`、`www/vendor/local-store.js`、`www/app.css` **逐字节不改**），
-加一个零依赖 Node 反代 + 一层 `fetch` 桥接 + 一份只对宽屏生效的 `desktop.css`，
-让它在电脑浏览器里以原生桌面应用的样子跑起来。
+浏览器版与 Capacitor 版共用同一套前端逻辑（`app.js` / `vendor/api-core.js` / `vendor/local-store.js` 逐字节未改），
+额外加了三样东西：**同源反代**、**服务端 cookie 自动续期**、**PWA 外壳**。
 
-- 线上地址：<http://120.46.86.217:7863/jst/>
-- 服务器目录：`/opt/jst-web/`
-- 服务：`systemctl status jst-web`（已 `enable`，开机自启）
+线上：`http://120.46.86.217:7863/jst/?k=<GATE_KEY>`
 
 ---
 
 ## 一、为什么必须有服务端反代
 
-浏览器不允许 JS 设置 `Cookie` 请求头，也不允许跨域读取 `Set-Cookie`，而 `erp321.com` 不返回 CORS 头。
-`api-core.js` 的会话完全靠手动 Cookie 头：
+`vendor/api-core.js` 的会话完全依赖手动 Cookie 头：
 
-- `httpReqOnce` 用 `resp.headers.getSetCookie()` / `resp.headers.get('set-cookie')` 吸收服务端会话
-- 请求侧手工塞 `'cookie': cookie` 与 `'u_sso_token': ssoTok`
+- `vendor/api-core.js:69` `netFetch()` 返回 `window.fetch`
+- `vendor/api-core.js:284` 用 `resp.headers.getSetCookie()` 吸收服务端下发的会话
+- `vendor/api-core.js:1376` 请求侧手工塞 `'cookie': cookie`
+- `vendor/api-core.js:1379` 手工塞 `'u_sso_token': ssoTok`
 
-Android 版靠 Capacitor 的原生 `CapacitorHttp` 豁免这条限制，纯浏览器只能走同源代理。
-所以架构是：**浏览器 → 同源 `/jst/gw` → Node 转发 → erp321**，`Set-Cookie` 原样回传给前端。
+浏览器里这两件事都做不到：JS 禁止设置 `Cookie` 请求头，也禁止读取跨域 `Set-Cookie`，
+而 `www.erp321.com` 不返回任何 CORS 头。Capacitor 版靠原生 `CapacitorHttp` 豁免，纯浏览器只能走同源代理。
 
-## 二、文件
+代理需要模拟的响应接口面很窄，只有：
+`resp.status` / `resp.text()` / `resp.headers.get(k)` / `resp.headers.getSetCookie()` / `resp.headers.forEach()` / `resp.url`。
+
+---
+
+## 二、文件清单
 
 ```
-desktop/
-├── server.js              零依赖 Node 服务（静态 + /gw 反代 + /healthz）
-└── public/
-    ├── index.html         在原 index.html 上只加两行 <script>/<link>、改标题
-    ├── desktop.css        全部包在 @media (min-width: 900px)，窄屏完全不受影响
-    └── desktop-bridge.js  替换 window.fetch，把 erp321 请求改道到 /gw；附桌面快捷键
+server.js                       零依赖 Node 服务（静态托管 + /gw 反代 + 会话 jar + /api/*）
+public/index.html               在 app.css 后插 desktop.css，在 app.js 前插 desktop-bridge.js，app.js 后插 pwa.js
+public/desktop-bridge.js        劫持 window.fetch，把 erp321 请求改道 /gw；桌面快捷键
+public/desktop.css              ≥900px 时把底部 Tab 栏改成左侧固定栏
+public/pwa.js                   SW 注册 + 服务端会话同步 + 设置页状态卡片
+public/sw.js                    Service Worker（仅 HTTPS/localhost 下真正注册）
+public/manifest.webmanifest     PWA 清单
+public/icons/                   192 / 512 / maskable-512 / apple-touch-icon(180)
+public/app.css                  原样复制
+public/app.js                   原样复制（80723 B，含码段修复）
+public/vendor/api-core.js       原样复制（113103 B）
+public/vendor/local-store.js    原样复制（3493 B）
+deploy.py                       一键打包 + 上传 + 重启
 ```
 
-`app.js` / `vendor/*` / `app.css` 是从主工程原样复制的，**改功能逻辑仍然只改主工程那一份**。
+脚本加载顺序：`desktop-bridge.js` → `vendor/local-store.js` → `vendor/api-core.js` → `app.js` → `pwa.js`。
 
-### server.js
+---
 
-| 项 | 说明 |
-| --- | --- |
-| `POST /gw` | 收 `{u,m,h,b}`，转发后回 `{s,h,b,n,ms}`；`set-cookie` 以数组原样回传 |
-| 域名白名单 | `erp321.com`、`jd.com`（后缀匹配），其余直接 403 |
-| 上游超时 | 25 s |
-| 连接池 | `https.Agent` keepAlive，maxSockets 48 |
-| 压缩 | 自动解 gzip / deflate |
-| 限流 | 300 次/分钟/IP（优先取 `X-Forwarded-For`），超限 429 |
-| 静态 | `public/`，`path.normalize` + 前缀校验防目录穿越 |
-| `/healthz` | `{ok,up,node}` |
+## 三、server.js
 
-环境变量：`PORT`（默认 7867）、`BIND`（默认 127.0.0.1）、`UP_TIMEOUT`、`RL_MAX`。
+### 环境变量
 
-### desktop-bridge.js
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `PORT` | 7867 | 监听端口 |
+| `BIND` | 127.0.0.1 | 只监听本机，由 nginx 反代 |
+| `UP_TIMEOUT` | 25000 | 上游超时 ms |
+| `RL_MAX` | 600 | 每 IP 每分钟请求上限 |
+| `GATE_KEY` | 空 | 访问口令；非空时 `/jst/?k=KEY` 种 `jst_gate` cookie |
+| `KEEP_MS` | 360000 | 入库会话保活间隔（6 分钟） |
+| `APIPROBE_MS` | 1800000 | 登录态探测间隔（30 分钟） |
 
-- 命中 `erp321.com` / `jd.com` 的 `fetch` 改道 `POST <BASE>gw`，`BASE` 由 `location.pathname` 推导，所以放在任意子路径下都能用
-- 用普通对象伪造 `Headers`（`get`/`getAll`/`has`/`getSetCookie`/`forEach`/`keys`/`values`/`entries`）
-- `Object.defineProperty` 覆盖 `resp.headers` / `resp.url` / `resp.ok`；204/205/304 传 `null` body
-- **必须在 `api-core.js` 之前加载**
-- 快捷键：`Ctrl/Cmd+1..4` 切页、`Ctrl/Cmd+K` 或 `/` 聚焦搜索框、`Ctrl/Cmd+Enter` 查询、`Esc` 关灯箱
-- 用 `body.using-mouse` 区分鼠标/键盘焦点，只有键盘操作才显示 focus ring
+### 接口
 
-### desktop.css
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/gw` | 同源反代，body `{u,m,h,b}`，返回 `{s,h,b,n,ms}` |
+| GET | `/api/state` | 会话状态（**不含 cookie 明文**） |
+| GET | `/api/log` | 最近 60 条运维日志 |
+| POST | `/api/session` | 导入 cookie（浏览器登录后自动推送） |
+| DELETE | `/api/session` | 清空服务端会话 |
+| POST | `/api/renew` | 立即续期；`?drop=www` 先删 `ASP.NET_SessionId`；`?rebuild=1` 跳过探针强制重建 |
+| GET | `/api/probe` | 主动探测登录态 |
+| GET | `/healthz` | 健康检查（免口令） |
 
-- 全部在 `@media (min-width: 900px)` 内，手机浏览器打开仍是原来的移动端布局
-- 底部悬浮 Tab 胶囊 → 左侧固定侧栏（232 px，≥1500 px 时 260 px），侧栏顶部是应用名、底部是版本说明
-- `html,body{height:100%;overflow:hidden}`，`#main` 成为唯一滚动容器（`app.js` 里的 `main.scrollTop=0` 因此天然生效）
-- 内容列最大宽 1160 px（≥1500 px 时 1280 px）居中
-- 控件降到桌面尺寸：输入框/按钮 40 px、`btn-mini` 30 px、字号 14 px；列表行加 `:hover`
-- 保留 Liquid Glass 的玻璃材质，但按 Apple HIG 只用在导航层（侧栏、顶栏），内容卡片仍是不透明材质
+白名单只放行 `*.erp321.com` 与 `*.jd.com`，其余域名直接拒绝。
 
-## 三、部署
+---
+
+## 四、cookie 自动续期
+
+服务端持有唯一一份 cookie jar，落盘 `/opt/jst-web/data/session.json`（`0600`，tmp+rename 原子写）。
+
+**三步重建算法**（逐行复刻 `vendor/api-core.js:1390 ensureWwwSession`）：
+
+1. 探针 `GET https://www.erp321.com/app/scm/purchasein/purchasein.aspx`，健康即返回
+2. 失败 → 删掉 `ASP.NET_SessionId` → `GET https://www.erp321.com/`，手动跟最多 2 跳 Location
+3. 再探 purchasein；若仍失败但拿到了新的 `ASP.NET_SessionId`，重试一次
+
+会话健康判定（`vendor/api-core.js:1356 wwwPageState`）：
+
+```js
+notLogin = /用户未登录|异常描述|login\.aspx/i.test(body + ' ' + loc)
+empty    = body.replace(/\s+/g, '').length < 80
+ok       = status === 200 && !loc && !notLogin && !empty
+```
+
+定时任务：每 6 分钟 `ensureWww(true)` 保活，每 30 分钟用 `GetPageListV2` 验证登录态。
+
+**登录本身仍在浏览器完成**（短信验证码流程已跑通，服务端不重复实现）。
+浏览器登录成功后 `pwa.js` 把 cookie `POST /api/session` 交给服务端，此后所有 `/gw` 请求由服务端覆盖注入，
+浏览器连 cookie 都不需要了——换浏览器、换设备、清缓存都不影响。
+
+`/gw` 注入规则：
+
+- 跳过 `WebLogin|SendVerification|VerificationV2`（登录请求必须用浏览器自己的 cookie）
+- 跳过带 `x-jst-nocookie` 头的请求
+- 其余用 jar 覆盖 `cookie` 与 `u_sso_token` 头
+- 响应吸收 `Set-Cookie` 回写 jar，且**不把 `set-cookie` 暴露给浏览器**
+
+---
+
+## 五、PWA 现状
+
+`manifest.webmanifest` + `sw.js` + 图标都已就位，但 **Service Worker 只在 HTTPS / localhost 下才注册**。
+
+当前站点是 `http://120.46.86.217:7863/jst/`，属于不安全上下文，所以：
+
+- ✅ 可以「添加到主屏幕」，独立窗口打开、有图标、有主题色（iOS Safari 与 Android Chrome 都支持）
+- ✅ 设置页有「服务器会话」卡片：登录人、coid、cookie 项数、入库会话状态、登录态、自动续期次数、最近检查时间，两个按钮（立即续期 / 强制重建入库会话）
+- ✅ `?p=sync` / `?p=purchase` 可直接落到指定页面
+- ❌ 断网离线打开（需要 SW）
+
+**为什么拿不到证书**：80 端口对带域名的请求被云侧备案拦截（`Server: ADM/2.1.1`、`<title>非法阻断741</title>`），
+443 端口带 SNI 直接被 RST。没有已备案域名，HTTP-01 与 TLS-ALPN-01 都过不去。
+拿到一个已备案域名解析过来，改两行 nginx + certbot 即可开 HTTPS，SW 随之生效。
+
+---
+
+## 六、部署
+
+```powershell
+python -X utf8 D:\DP\jst-web\deploy.py
+```
+
+脚本做的事：打包（跳过 `_*`、`data/`、`*.tar.gz`）→ `scp` 到 `/tmp` → `ssh bj4 "bash -s"` 解包到 `/opt/jst-web` → `systemctl restart jst-web`。
+
+首次部署（已做过，记录备查）：
 
 ```bash
-# 1. 打包上传（Windows 上 scp 必须用 D:/ 形式的路径，/d/ 会报 stat 失败）
-tar -czf jst-web.tar.gz server.js public/
-scp D:/DP/jst-web/jst-web.tar.gz bj4:/tmp/
-
-# 2. 解包
-ssh bj4 'mkdir -p /opt/jst-web && tar -xzf /tmp/jst-web.tar.gz -C /opt/jst-web'
-
-# 3. systemd
-ssh bj4 'cat >/etc/systemd/system/jst-web.service <<EOF
+mkdir -p /opt/jst-web
+tar -xzf /tmp/jst-web.tar.gz -C /opt/jst-web
+cat > /etc/systemd/system/jst-web.service <<'EOF'
 [Unit]
-Description=JST stock desktop web
-After=network.target
-
+Description=JST Stock desktop web
+After=network-online.target
 [Service]
 Type=simple
 WorkingDirectory=/opt/jst-web
-Environment=PORT=7867 BIND=127.0.0.1 UP_TIMEOUT=25000 RL_MAX=300
 ExecStart=/usr/bin/node /opt/jst-web/server.js
+Environment=PORT=7867 BIND=127.0.0.1 UP_TIMEOUT=25000 RL_MAX=600 GATE_KEY=<key> KEEP_MS=360000 APIPROBE_MS=1800000
 Restart=always
-RestartSec=2
+RestartSec=3
 StandardOutput=append:/var/log/jst-web.log
 StandardError=append:/var/log/jst-web.log
-
 [Install]
 WantedBy=multi-user.target
 EOF
-systemctl daemon-reload && systemctl enable --now jst-web'
-
-# 4. nginx（插在 location / 之前）
-ssh bj4 'cp /etc/nginx/sites-available/wb2api /root/wb2api.bak.$(date +%s)'
-#    location = /jst { return 301 /jst/; }
-#    location /jst/ { proxy_pass http://127.0.0.1:7867/; ... }
-ssh bj4 'nginx -t && systemctl reload nginx'
+systemctl daemon-reload && systemctl enable --now jst-web
 ```
 
-改完前端只需覆盖文件，不用重启（静态资源 `no-cache` 给 HTML、`max-age=300` 给其余）：
+nginx（`/etc/nginx/sites-available/wb2api`，插在 `location / {` 之前）：
+
+```nginx
+location = /jst { return 301 /jst/; }
+location /jst/ {
+    proxy_pass http://127.0.0.1:7867/;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header Connection "";
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_read_timeout 60s; proxy_send_timeout 60s; proxy_buffering off;
+}
+```
+
+---
+
+## 七、验证
 
 ```bash
-scp D:/DP/jst-web/public/desktop.css bj4:/opt/jst-web/public/
+# 会话状态
+curl -s "http://127.0.0.1:7867/api/state?k=<key>"
+# 不带任何 cookie 直接查库存
+curl -s -X POST "http://127.0.0.1:7867/gw?k=<key>" -H 'content-type: application/json' \
+  -d '{"u":"https://apiweb.erp321.com/webapi/ItemApi/ItemSku/GetPageListV2?...","m":"POST","h":{},"b":"{...}"}'
+# 强制重建入库会话
+curl -s -X POST "http://127.0.0.1:7867/api/renew?drop=www&rebuild=1&k=<key>"
 ```
 
-## 四、验证
+浏览器端验证要点：全新 profile + `localStorage.clear()`，打开 `/jst/?k=<key>`，
+应在 1.2 秒内自动出现结果页，`localStorage['jstk.s:local-device']` 里是 `u_sso_token=managed` 的占位会话。
 
-```bash
-curl -s http://120.46.86.217:7863/jst/healthz
-curl -s -o /dev/null -w '%{http_code}\n' http://120.46.86.217:7863/jst/
-```
+---
 
-端到端（真实浏览器、真实账号）：把 cookie 注入 `localStorage` 的临时页上传到 `public/`，
-用 Edge headless 跑一遍「输入 800200 → 点查询 → 读结果」，然后**立刻删除该临时页**。
+## 八、坑
 
-实测结果（1440×900）：
-
-- 14 个 `.sku-row`，规格名全部带码段：`粉紫色 · 100码` … `黑白条 · 160码`
-- 缺货 chip：`粉紫色100 110 120 130 140 150 160---0`、`黑白条100 110 120 140 160---0`、`黑白条130 150---1`
-- 几何：`docScrollW = innerW = 1440`（无横向溢出）、侧栏 `0,0,232,900`、顶栏 `232,0,1208,52`、`#main` `232,52,1208,848`、内容列 1160 px
-
-## 五、坑
-
-- **本机系统代理**：这台 Windows 注册表里配了 `127.0.0.1:7897`，Python `urllib` 会走它并回 502。
-  测服务器必须 `urllib.request.build_opener(ProxyHandler({}))`，Edge headless 必须加 `--no-proxy-server --proxy-bypass-list=*`。
-  这不是服务端故障。
-- `nginx -s reload` 是异步的，reload 后立刻请求可能仍落到旧 worker（表现为 404 / 502），等 1–2 秒再测。
-- `scp` 的本地路径在 Windows 上要写 `D:/...`，写 `/d/...` 会 `stat local file ... No such file or directory`。
-- 桥接脚本若放在 `api-core.js` 之后加载也能跑（`netFetch()` 是调用时才取 `window.fetch`），
-  但放到最前面更稳，不依赖这个实现细节。
+| 现象 | 原因 / 解法 |
+|---|---|
+| 本机 `curl` 报 502 | 系统代理 `127.0.0.1:7897` 干扰；`curl --noproxy '*'`、Python `ProxyHandler({})`、Edge `--no-proxy-server` |
+| `/jst/` 刚 reload 后 404 | nginx reload 异步，等 1 秒 |
+| `scp` 找不到文件 | MSYS 下必须写 `D:/DP/...`，写 `/d/DP/...` 会报 `stat local ... No such file` |
+| 嵌套引号把 SSH 命令搞崩 | 写 `.sh` 文件，`ssh bj4 "bash -s" < x.sh` 或 scp 后 `bash /tmp/x.sh` |
+| 旧 JS 被缓存住 | `sw.js` 里代码类走网络优先；本地开发直接 Ctrl+Shift+R |
+| 浏览器提示「不受信任」 | 纯 HTTP 站点，浏览器对密码/验证码输入框会警告；有域名后上 HTTPS 即消失 |
