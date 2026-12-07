@@ -1,7 +1,19 @@
 /* ═══════════════════════════════════════════════════════════════════
    聚水潭库存 App · iOS 版 UI
-   设计语言：Apple Human Interface Guidelines（iOS 17 分组列表风格）
+   设计语言：Apple Liquid Glass（iOS 26）+ Human Interface Guidelines
    ───────────────────────────────────────────────────────────────────
+   ★ 材质分层原则（Apple 官方硬性规定）
+     Liquid Glass **只用于导航层 / 控件层**，绝不套在内容上：
+       ✓ 顶部导航栏、底部悬浮胶囊 Tab、灯箱控件 → 真玻璃
+       ✗ 卡片、列表行、表格单元、媒体容器 → 标准不透明材质
+     本文件严格遵守：内容永远是实心卡片，玻璃只出现在浮动控制层。
+
+   ★ 液态玻璃四要素的 Web 落地
+     1. Translucency  半透明底色 + backdrop-filter 模糊/提亮
+     2. Refraction    边框处的高光/内阴影叠层模拟光线弯折（无 mask 依赖）
+     3. Specular      左上 135° 高光扫光 + 顶部 1px 亮边
+     4. Adaptivity    背景环境色晕（body::before）被玻璃吸收成色调
+
    ★ 关键修复：iOS 对 font-size < 16px 的输入控件会做「聚焦自动放大」，
      且放大后无法用双指缩回。本文件把所有 input/select/textarea 锁到
      16px，并配合 viewport 与原生 pinch 手势禁用，彻底消除整页放大。
@@ -46,15 +58,50 @@
   --warn-bg: rgba(255, 149, 0, .14);
   --blue: #007AFF;
 
-  /* ── 导航栏 / Tab 栏材质 ── */
+  /* ── 导航栏 / Tab 栏材质（Liquid Glass 令牌） ── */
   --nav-bg: rgba(249, 249, 249, .84);
   --bar-bg: rgba(249, 249, 249, .88);
 
-  /* ── 圆角（Apple 分组列表用 10，卡片 12~14） ── */
-  --r-xl: 14px;
-  --r-lg: 12px;
-  --r-md: 10px;
-  --r-sm: 8px;
+  /* ══ Liquid Glass 材质令牌 ══
+     玻璃 = 底色(低α) + 模糊 + 饱和提亮 + 边缘高光 + 内外阴影
+     α 值决定透光率：导航栏 0.58 偏薄，Tab 胶囊 0.72 偏厚（更易读） */
+  --glass-tint:        rgba(255, 255, 255, .58);   /* 导航栏玻璃底 */
+  --glass-tint-strong: rgba(255, 255, 255, .72);   /* 悬浮胶囊玻璃底 */
+  --glass-tint-thin:   rgba(255, 255, 255, .34);   /* 极薄层（灯箱控件） */
+  --glass-rim:         rgba(255, 255, 255, .80);   /* 外圈亮边 */
+  --glass-rim-soft:    rgba(255, 255, 255, .42);
+  --glass-blur:        26px;
+  --glass-sat:         190%;
+
+  /* 玻璃投影：靠近边缘紧、远处散，模拟玻璃浮起的自适应阴影 */
+  --glass-shadow: 0 12px 32px rgba(0, 0, 0, .10),
+                  0 3px 10px rgba(0, 0, 0, .06);
+  /* 玻璃内表面：顶亮边 + 底暗边 + 极细内圈 = 光线在厚度上的弯折感 */
+  --glass-inner:  inset 0 1px 0 rgba(255, 255, 255, .90),
+                  inset 0 -1px 0 rgba(255, 255, 255, .30),
+                  inset 0 0 0 .5px rgba(255, 255, 255, .45);
+  /* 镜面高光：左上 135° 扫光，用来做 specular highlight */
+  --glass-specular: linear-gradient(135deg,
+                      rgba(255, 255, 255, .55) 0%,
+                      rgba(255, 255, 255, .12) 32%,
+                      rgba(255, 255, 255, 0)   56%);
+  /* 滚动边缘溶解色（与页面底色同源，向下淡出） */
+  --nav-fade: rgba(242, 242, 247, .94);
+  /* Tab 选中态的玻璃药丸底 */
+  --glass-active: rgba(255, 149, 0, .15);
+
+  /* 背景环境色晕：玻璃需要背后有色彩才读得出"玻璃感"，
+     三团极低透明度的暖/冷色，被 backdrop-filter 吸收成自适应色调。
+     α 值压得很低（.10~.16），只为给玻璃一点色相，不抢内容。 */
+  --ambient-1: rgba(255, 149, 0, .16);
+  --ambient-2: rgba(90, 200, 250, .12);
+  --ambient-3: rgba(255, 149, 0, .10);
+
+  /* ── 圆角（iOS 26 连续曲率，比 iOS 17 更圆润） ── */
+  --r-xl: 20px;
+  --r-lg: 16px;
+  --r-md: 12px;
+  --r-sm: 10px;
 
   /* ── 动效（Apple 标准缓动） ── */
   --ease: cubic-bezier(.4, 0, .2, 1);
@@ -68,9 +115,12 @@
   --safe-l: env(safe-area-inset-left, 0px);
   --safe-r: env(safe-area-inset-right, 0px);
 
-  /* ── 固定栏高度 ── */
+  /* ── 固定栏尺寸 ──
+     iOS 26 的 Tab 栏是「内缩悬浮胶囊」：左右各留 21pt，底部再浮起 12pt */
   --nav-h: 44px;
-  --tab-h: 50px;
+  --tab-h: 58px;
+  --tab-gap: 12px;
+  --tab-inset: 21px;
 }
 
 /* ══════════════════ 深色模式（跟随系统） ══════════════════ */
@@ -107,6 +157,30 @@
 
     --nav-bg: rgba(28, 28, 30, .84);
     --bar-bg: rgba(28, 28, 30, .88);
+
+    /* 深色模式的玻璃：底色更暗、亮边更弱、靠"提亮"而非"白蒙"出体积 */
+    --glass-tint:        rgba(44, 44, 46, .56);
+    --glass-tint-strong: rgba(44, 44, 46, .74);
+    --glass-tint-thin:   rgba(44, 44, 46, .40);
+    --glass-rim:         rgba(255, 255, 255, .20);
+    --glass-rim-soft:    rgba(255, 255, 255, .12);
+
+    --glass-shadow: 0 12px 32px rgba(0, 0, 0, .55),
+                    0 3px 10px rgba(0, 0, 0, .40);
+    --glass-inner:  inset 0 1px 0 rgba(255, 255, 255, .18),
+                    inset 0 -1px 0 rgba(255, 255, 255, .05),
+                    inset 0 0 0 .5px rgba(255, 255, 255, .10);
+    --glass-specular: linear-gradient(135deg,
+                        rgba(255, 255, 255, .18) 0%,
+                        rgba(255, 255, 255, .05) 32%,
+                        rgba(255, 255, 255, 0)   56%);
+
+    --nav-fade: rgba(0, 0, 0, .94);
+    --glass-active: rgba(255, 159, 10, .22);
+
+    --ambient-1: rgba(255, 159, 10, .16);
+    --ambient-2: rgba(64, 156, 255, .14);
+    --ambient-3: rgba(255, 159, 10, .08);
   }
 }
 
@@ -142,6 +216,22 @@ body {
   -moz-osx-font-smoothing: grayscale;
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;        /* 干掉双击放大 */
+}
+
+/* ══════════════════ 背景环境色晕（Liquid Glass 的"被折射物"） ══════════════════
+   玻璃只有在背后有色彩时才会"吸收"出彩色调（Adaptive Tinting）。
+   页面底色是纯灰，直接放玻璃会糊成一片死灰，所以铺三团极低透明度光晕：
+   左上暖橙、右上冷蓝、底部暖橙——导航栏与胶囊压在上面时自然带出颜色。 */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(58% 40% at 16% -8%, var(--ambient-1), rgba(0, 0, 0, 0) 72%),
+    radial-gradient(54% 38% at 90% 6%,  var(--ambient-2), rgba(0, 0, 0, 0) 72%),
+    radial-gradient(76% 44% at 50% 106%, var(--ambient-3), rgba(0, 0, 0, 0) 72%);
 }
 
 /* ★★★ 核心：所有表单控件字号锁 16px，iOS 不再自动放大页面 ★★★ */
@@ -199,11 +289,13 @@ textarea {
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  background: var(--bg);
+  /* 透明：让 body::before 的环境色晕透上来，玻璃才有东西可折射 */
+  background: transparent;
   position: relative;
+  z-index: 1;
 }
 
-/* ══════════════════ 顶部导航栏（毛玻璃，滚动时吸顶） ══════════════════ */
+/* ══════════════════ 顶部导航栏 · Liquid Glass ══════════════════ */
 .app-header {
   flex-shrink: 0;
   position: sticky;
@@ -211,11 +303,39 @@ textarea {
   padding-top: var(--safe-t);
   padding-left: var(--safe-l);
   padding-right: var(--safe-r);
-  background: var(--nav-bg);
-  -webkit-backdrop-filter: saturate(180%) blur(20px);
-  backdrop-filter: saturate(180%) blur(20px);
-  border-bottom: .5px solid var(--line);
+  /* 玻璃四件套：半透明底 + 模糊饱和提亮 + 边缘高光 + 内外阴影 */
+  background: var(--glass-tint);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat)) brightness(1.06);
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat)) brightness(1.06);
+  border-bottom: .5px solid var(--glass-rim-soft);
+  box-shadow: inset 0 .5px 0 var(--glass-rim),
+              0 1px 0 rgba(0, 0, 0, .03);
   z-index: 30;
+  isolation: isolate;
+}
+
+/* 镜面高光：左上 135° 扫光叠在玻璃上表面（specular highlight） */
+.app-header::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--glass-specular);
+  pointer-events: none;
+  z-index: -1;
+}
+
+/* 滚动边缘溶解（Scroll Edge Effect）：
+   内容滚到导航栏下方时被这层同底色渐变柔化掉，
+   让玻璃"浮"在移动内容之上，同时保住文字对比度。 */
+.app-header::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  height: 22px;
+  background: linear-gradient(to bottom, var(--nav-fade), rgba(0, 0, 0, 0));
+  pointer-events: none;
 }
 
 .header-glow { display: none; }        /* Apple 导航栏是纯材质，不要渐变光斑 */
@@ -232,12 +352,15 @@ textarea {
   flex-shrink: 0;
   width: 28px;
   height: 28px;
-  border-radius: 7px;
-  background: var(--brand);
+  border-radius: 8px;
+  corner-shape: squircle;
+  /* 品牌橙色玻璃砖：渐变底 + 顶部亮边 + 橙色投影，和导航栏玻璃同族 */
+  background: linear-gradient(160deg, #FFB340 0%, #FF9500 52%, #EF8700 100%);
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: none;
+  box-shadow: inset 0 .5px 0 rgba(255, 255, 255, .60),
+              0 2px 7px rgba(255, 149, 0, .38);
 }
 
 .brand-mark svg { width: 18px; height: 18px; }
@@ -247,7 +370,7 @@ textarea {
   min-width: 0;
   font-size: 17px;
   font-weight: 600;
-  letter-spacing: -.3px;
+  letter-spacing: -.4px;
   color: var(--ink);
   white-space: nowrap;
   overflow: hidden;
@@ -274,7 +397,8 @@ textarea {
 /* ══════════════════ 主区（整页原生滚动，键盘弹出时输入框自动上移） ══════════════════ */
 #main {
   flex: 1 1 auto;
-  padding: 0 16px calc(var(--tab-h) + var(--safe-b) + 28px);
+  /* 底部留白 = 胶囊高度 + 悬浮间隙 + 安全区 + 呼吸位，保证最后一个元素不被胶囊压住 */
+  padding: 0 16px calc(var(--tab-h) + var(--tab-gap) + var(--safe-b) + 24px);
 }
 
 .page {
@@ -495,17 +619,38 @@ textarea {
 .btn-primary {
   height: 50px;
   border-radius: var(--r-lg);
-  background: var(--brand);
+  corner-shape: squircle;
+  /* 不透明的品牌橙玻璃：保持白字对比度，但带顶部亮边、底部暗边和扫光，
+     做出"有厚度的彩色玻璃"观感，而不是一块死板的纯色块 */
+  background: linear-gradient(168deg, #FFAE33 0%, #FF9500 46%, #F08A00 100%);
   color: #FFFFFF;
   font-size: 17px;
   font-weight: 600;
   letter-spacing: 0;
-  box-shadow: none;
+  position: relative;
+  overflow: hidden;
+  box-shadow: inset 0 .5px 0 rgba(255, 255, 255, .55),
+              inset 0 -.5px 0 rgba(0, 0, 0, .10),
+              0 4px 14px rgba(255, 149, 0, .30);
+}
+
+/* 主按钮的镜面扫光 */
+.btn-primary::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(135deg,
+                rgba(255, 255, 255, .34) 0%,
+                rgba(255, 255, 255, .06) 38%,
+                rgba(255, 255, 255, 0)   60%);
+  pointer-events: none;
 }
 
 .btn-primary:active {
-  background: var(--brand-deep);
+  background: linear-gradient(168deg, #F09A0A 0%, #E08600 100%);
   transform: scale(.985);
+  box-shadow: inset 0 .5px 0 rgba(255, 255, 255, .35),
+              0 2px 8px rgba(255, 149, 0, .22);
 }
 
 .btn-primary:disabled { opacity: .4; }
@@ -1760,23 +1905,42 @@ textarea {
 
 .p-item-qty b { color: var(--brand-deep); font-weight: 600; }
 
-/* ══════════════════ 底部 Tab 栏（iOS 标准） ══════════════════ */
+/* ══════════════════ 底部 Tab 栏 · Liquid Glass 悬浮胶囊（iOS 26） ══════════════════
+   不再是通栏贴底，而是左右内缩 21pt、底部浮起 12pt 的独立玻璃胶囊。
+   胶囊是"控件层"，可以安全使用玻璃材质。 */
 .tab-bar {
   position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: calc(var(--tab-h) + var(--safe-b));
-  padding: 0 var(--safe-l) var(--safe-b) var(--safe-r);
+  left: 50%;
+  transform: translateX(-50%);
+  width: calc(100% - var(--tab-inset) * 2);
+  max-width: calc(600px - var(--tab-inset) * 2);
+  bottom: calc(var(--tab-gap) + var(--safe-b));
+  height: var(--tab-h);
+  padding: 0 6px;
   display: flex;
   align-items: stretch;
-  background: var(--bar-bg);
-  -webkit-backdrop-filter: saturate(180%) blur(20px);
-  backdrop-filter: saturate(180%) blur(20px);
-  border-top: .5px solid var(--line);
+  gap: 2px;
+  border-radius: calc(var(--tab-h) / 2);
+  corner-shape: superellipse(1.8);
+  /* 玻璃四件套 */
+  background: var(--glass-tint-strong);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat)) brightness(1.08);
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat)) brightness(1.08);
+  border: .5px solid var(--glass-rim);
+  box-shadow: var(--glass-shadow), var(--glass-inner);
   z-index: 40;
-  max-width: 600px;
-  margin: 0 auto;
+  isolation: isolate;
+  overflow: hidden;
+}
+
+/* 胶囊上表面的镜面扫光 */
+.tab-bar::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--glass-specular);
+  pointer-events: none;
+  z-index: -1;
 }
 
 .tab {
@@ -1785,21 +1949,31 @@ textarea {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 2px;
+  gap: 1px;
+  margin: 5px 0;
   border: none;
   background: none;
   color: var(--ink-3);
   font-size: 10px;
   font-weight: 500;
-  padding: 4px 0 2px;
-  border-radius: 0;
+  padding: 3px 0 2px;
+  border-radius: 999px;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
-  transition: color var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease);
+  position: relative;
+  transition: color var(--t-fast) var(--ease),
+              background-color var(--t-mid) var(--ease),
+              opacity var(--t-fast) var(--ease);
 }
 
-.tab.active { color: var(--brand); }
-.tab:active { opacity: .5; }
+/* 选中态：橙色玻璃药丸（iOS 26 用填充胶囊标识当前 Tab） */
+.tab.active {
+  color: var(--brand-deep);
+  background: var(--glass-active);
+  box-shadow: inset 0 .5px 0 rgba(255, 255, 255, .65);
+}
+
+.tab:active { opacity: .55; }
 
 .tab-ico {
   width: 26px;
@@ -1869,13 +2043,14 @@ img.lb-anim { transition: transform .32s var(--ease), opacity .28s var(--ease); 
   position: absolute;
   top: calc(10px + var(--safe-t));
   right: 14px;
-  width: 32px;
-  height: 32px;
+  width: 34px;
+  height: 34px;
   border-radius: 50%;
-  border: none;
-  background: rgba(120, 120, 128, .36);
-  -webkit-backdrop-filter: blur(20px);
-  backdrop-filter: blur(20px);
+  border: .5px solid rgba(255, 255, 255, .22);
+  /* 深色场景下的玻璃：低透光 + 强模糊，压在照片上也读得清 */
+  background: rgba(120, 120, 128, .34);
+  -webkit-backdrop-filter: blur(24px) saturate(180%) brightness(1.10);
+  backdrop-filter: blur(24px) saturate(180%) brightness(1.10);
   color: #FFFFFF;
   font-size: 15px;
   line-height: 1;
@@ -1883,10 +2058,12 @@ img.lb-anim { transition: transform .32s var(--ease), opacity .28s var(--ease); 
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: opacity var(--t-fast) var(--ease);
+  box-shadow: inset 0 .5px 0 rgba(255, 255, 255, .35),
+              0 4px 14px rgba(0, 0, 0, .35);
+  transition: opacity var(--t-fast) var(--ease), transform var(--t-fast) var(--ease-out);
 }
 
-.lb-close:active { opacity: .55; }
+.lb-close:active { opacity: .7; transform: scale(.92); }
 
 .lb-hint {
   position: absolute;
@@ -1925,4 +2102,93 @@ body > div[id^="netlify-"] {
   display: none !important;
   visibility: hidden !important;
   pointer-events: none !important;
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+   Liquid Glass · 收尾层
+   ───────────────────────────────────────────────────────────────────
+   1. 连续曲率圆角（iOS 26 的 squircle / superellipse 超椭圆）
+   2. 不支持 backdrop-filter 时的实心降级
+   3. 系统「降低透明度」辅助功能下的实心降级
+   4. 大标题字距与光学字号
+   ═══════════════════════════════════════════════════════════════════ */
+
+/* ── 1. 连续曲率 ──
+   iOS 的圆角不是正圆弧，而是超椭圆。支持 corner-shape 的引擎
+   （Safari 26 / Chrome 139+）自动生效；不支持的引擎整行忽略，
+   退化成普通圆角，布局与视觉都不崩。 */
+.card,
+.result-card,
+.tag-card-c,
+.tag-card-b,
+.hist-row,
+.p-row,
+.sk-card,
+.goods-tab,
+.shop-chip,
+.field,
+.search-input-wrap,
+.btn-primary,
+.btn-ghost,
+.btn-mini,
+.btn-soft,
+.btn-force,
+.btn-del,
+.err-card,
+.status,
+.warn-tip,
+.diag-box,
+.tag,
+.header-badge,
+.brand-mark,
+.lb-img,
+.tab-bar {
+  corner-shape: squircle;
+}
+
+/* 胶囊类元素用更圆的超椭圆，避免两端看起来被削平 */
+.shop-chip,
+.tag,
+.header-badge,
+.tab {
+  corner-shape: superellipse(2);
+}
+
+/* ── 2. 没有 backdrop-filter 的引擎：玻璃退化为实心，保证可读性 ── */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .app-header { background: var(--bg-elev); }
+  .tab-bar    { background: var(--bg-elev); }
+  .lb-close   { background: rgba(80, 80, 84, .88); }
+  .app-header::before,
+  .tab-bar::before { display: none; }
+}
+
+/* ── 3. 系统辅助功能「降低透明度」：玻璃全部换实心，环境色晕也撤掉 ── */
+@media (prefers-reduced-transparency: reduce) {
+  .app-header,
+  .tab-bar,
+  .lb-close {
+    background: var(--bg-elev);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .lb-close { background: rgba(80, 80, 84, .92); }
+  .app-header::before,
+  .tab-bar::before,
+  body::before { display: none; }
+  .tab.active { background: var(--brand-soft); }
+}
+
+/* ── 4. 大标题：Apple 的 Large Title 用负字距收紧，光学字号随尺寸自适应 ── */
+.page-title {
+  letter-spacing: -.374px;
+  font-optical-sizing: auto;
+}
+
+.app-title,
+.card,
+.result-card,
+.sku-name,
+.p-supplier {
+  font-optical-sizing: auto;
 }
